@@ -1,0 +1,124 @@
+#include "app.h"
+#include <math.h>
+#include <string.h>
+
+#ifndef HAVE_GAME                         // the engine alone: a flying camera and no character
+int game_textures(const GameTex **out) { *out = 0; return 0; }
+#endif
+
+int app_init(App *a, const void *bin)
+{
+    memset(a, 0, sizeof(*a));
+    if (!level_init(&a->lv, bin)) return 0;
+    rdr_init(&a->r, &a->lv);
+    a->fx = fx_create(&a->lv);
+    a->cam.pos = level_spawn(&a->lv, &a->cam.yaw); a->cam.pos.y += 1.65f;
+#ifdef HAVE_GAME
+    a->game = game_create(&a->lv); a->cam = *game_camera(a->game);
+#else
+    a->free_cam = 1;
+#endif
+    a->gain = a->lv.h->gain[level_zone(&a->lv, a->cam.pos)]; a->hud = 1;
+    return 1;
+}
+
+void app_update(App *a, const Input *in, float dt)
+{
+    a->time += dt;
+    fx_update(a->fx, dt);
+#ifdef HAVE_GAME
+    if (!a->free_cam) { game_update(a->game, in, dt); a->cam = *game_camera(a->game); }
+#endif
+    if (a->free_cam) {
+        Camera *c = &a->cam; const float v = (in->run ? 12.0f : 3.0f) * dt, sy = sinf(c->yaw), cy = cosf(c->yaw);
+        c->yaw -= in->rx * 1.8f * dt; c->pitch += in->ry * 1.3f * dt;
+        c->pitch = c->pitch > 1.4f ? 1.4f : c->pitch < -1.4f ? -1.4f : c->pitch;
+        c->pos.x += (sy * in->ly - cy * in->lx) * v; c->pos.z += (cy * in->ly + sy * in->lx) * v; c->pos.y += sinf(c->pitch) * in->ly * v;
+        const float g = level_ground(&a->lv, c->pos.x, c->pos.z, c->pos.y, 0) + 0.3f; if (c->pos.y < g) c->pos.y = g;
+    }
+    // the eye adapts to the zone the camera is in
+    a->gain += (a->lv.h->gain[level_zone(&a->lv, a->cam.pos)] - a->gain) * (1 - expf(-dt * 1.8f));
+}
+
+void app_view(App *a, Vec3 pos, float yaw, float pitch)
+{
+    a->free_cam = 1; a->cam.pos = pos; a->cam.yaw = yaw; a->cam.pitch = pitch;
+    a->gain = a->lv.h->gain[level_zone(&a->lv, pos)];
+}
+
+u32 app_draw(App *a, QW *buf, u32 qw, int back, u32 fps10)
+{
+    Renderer *r = &a->r; const DynMesh *dm = 0; int nd = 0;
+#ifdef HAVE_GAME
+    nd = game_meshes(a->game, &dm);
+#endif
+    clk(T_SKIN);
+    rdr_begin(r, &a->cam, buf, qw, back);
+    r->time = a->time; r->flicker = fx_flicker(a->fx);
+    rdr_scene(r, dm, nd);
+    fx_draw(a->fx, r);
+    clk(T_FX);
+    const int in = r->zone == ZONE_IN;
+    post_draw(r, back, a->gain, in ? 0.55f : 0.42f, 0.35f, 0.72f);
+    if (a->hud) hud_draw(r, fps10, (r->st_vu + r->st_ee + 500) / 1000);
+    const u32 n = rdr_end(r);
+    clk(T_POST);
+    return n;
+}
+
+// ------------------------------------------------------------------ scripted walk: room, door, porch, jetty and back
+#ifdef HAVE_GAME
+void app_walk_start(App *a)
+{
+    const Level *l = &a->lv; Vec3 *w = a->way; int n = 0; float yaw; const Vec3 s = level_spawn(l, &yaw);
+    a->free_cam = 0;
+    for (u32 i = 0; i < l->nportal; i++) {
+        const Portal *p = &l->portal[i]; const Vec3 c = v3(p->c[0], p->c[1], p->c[2]), o = v3(p->out[0], 0, p->out[2]);
+        float low = 1e9f; for (int k = 0; k < 4; k++) if (p->q[k][1] < low) low = p->q[k][1];
+        if (level_ground(l, c.x, c.z, low, 0.4f) < low - 0.3f) continue;       // a window
+        w[n++] = v3add(c, v3scale(o, -2.5f)); w[n++] = v3add(c, v3scale(o, 0.8f)); w[n++] = v3add(c, v3scale(o, 5.5f)); break;
+    }
+    const int room = n > 0; const Vec3 land = v3add(s, v3(0, 0, -5.5f));     // step onto the jetty from its landward end
+    w[n++] = land; w[n++] = v3add(s, v3(0, 0, 24.0f)); w[n++] = land;
+    if (room) { w[n] = w[2]; w[n + 1] = w[1]; w[n + 2] = w[0]; n += 3; }
+    a->nway = n; a->wp = 1; a->wtime = a->wbest_t = 0; a->wbest = 1e9f;
+    Vec3 st = w[0]; st.y = s.y;
+    if (room) for (float y = 0; y < 12; y += 0.25f) { const float g = level_ground(l, w[1].x, w[1].z, y, 0); if (g > 0.2f && g > level_height(l, w[1].x, w[1].z) + 0.1f) { st.y = g + 0.1f; break; } }
+    game_place(a->game, st, atan2f(w[1].x - st.x, w[1].z - st.z)); a->cam = *game_camera(a->game);
+    a->gain = l->h->gain[level_zone(l, a->cam.pos)];
+}
+
+int app_walk_input(App *a, Input *in, float dt)
+{
+    memset(in, 0, sizeof(*in));
+    if (a->wp >= a->nway || a->wtime > 90) return 0;
+    a->wtime += dt;
+    const Vec3 p = game_player(a->game, 0, 0), d = v3sub(a->way[a->wp], p); const float len = sqrtf(d.x * d.x + d.z * d.z);
+    if (len < a->wbest - 0.1f) { a->wbest = len; a->wbest_t = a->wtime; }
+    const int stuck = a->wtime - a->wbest_t > 4;                               // blocked: go on to the next point
+    if (len < 0.5f || stuck) { if (stuck) a->wstuck++; a->wp++; a->wbest = 1e9f; a->wbest_t = a->wtime; return a->wp < a->nway; }
+    const float sy = sinf(a->cam.yaw), cy = cosf(a->cam.yaw), dx = d.x / len, dz = d.z / len;
+    in->lx = -cy * dx + sy * dz; in->ly = sy * dx + cy * dz; in->run = len > 6;
+    float turn = atan2f(dx, dz) - a->cam.yaw;                                  // look where we are going
+    while (turn > 3.14159f) turn -= 6.28318f;
+    while (turn < -3.14159f) turn += 6.28318f;
+    in->rx = turn > 0.5f ? -1 : turn < -0.5f ? 1 : -turn * 2;
+    return 1;
+}
+// The figure close to a fixed camera: 0 in the room, 1 on the jetty from the front, 2 the same from the side, over the water.
+const char *app_figure(App *a, int k, Vec3 *cam, float *yaw, float *pitch)
+{
+    static const char *const name[3] = { "fig_room", "fig_jetty", "fig_water" };
+    if (k > 2) return 0;
+    app_walk_start(a);
+    Vec3 p = game_player(a->game, 0, 0); if (k) { p = level_spawn(&a->lv, 0); p.z += 14; }
+    game_place(a->game, p, k ? 0.3f : 2.6f); p.y = level_ground(&a->lv, p.x, p.z, p.y, 0.4f);
+    const Vec3 o = k == 0 ? v3(1.7f, 1.5f, -1.2f) : k == 1 ? v3(0.7f, 1.6f, 2.0f) : v3(6.0f, 1.9f, -3.5f);
+    *cam = v3add(p, o); *yaw = atan2f(-o.x, -o.z); *pitch = atan2f(1.05f - o.y, sqrtf(o.x * o.x + o.z * o.z));
+    return name[k];
+}
+#else
+const char *app_figure(App *a, int k, Vec3 *cam, float *yaw, float *pitch) { (void)a; (void)k; (void)cam; (void)yaw; (void)pitch; return 0; }
+void app_walk_start(App *a) { a->wtime = 0; }
+int app_walk_input(App *a, Input *in, float dt) { memset(in, 0, sizeof(*in)); a->wtime += dt; in->ly = 0.6f; in->rx = 0.3f; return a->wtime < 10; }
+#endif

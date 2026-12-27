@@ -5,7 +5,7 @@
 #include <tamtypes.h>          // PS2SDK defines u8..u64 itself
 #else
 typedef uint8_t u8; typedef uint16_t u16; typedef uint32_t u32; typedef uint64_t u64;
-typedef int32_t s32; typedef int16_t s16;
+typedef int32_t s32; typedef int16_t s16; typedef int8_t s8;
 #endif
 typedef struct { float x, y, z; } Vec3;
 static inline Vec3 v3(float x, float y, float z) { Vec3 v = { x, y, z }; return v; }

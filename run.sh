@@ -1,7 +1,9 @@
 #!/bin/bash
-# Boot a demo in PCSX2:  ./run.sh interior|lake   (log goes to <demo>/build/pcsx2.log)
+# Boot the game in PCSX2:  ./run.sh   (or an old demo: ./run.sh interior|lake)   The log goes to <folder>/build/pcsx2.log
 cd "$(dirname "$0")"
-d=${1:-interior}; elf="$PWD/$d/build/$d.elf"; [ -f "$elf" ] || elf="$PWD/prebuilt/$d.elf"
+n=${1:-lakehouse}; d=$n; [ "$n" = lakehouse ] && d=engine
+elf="$PWD/$d/build/$n.elf"; [ -f "$elf" ] || elf="$PWD/prebuilt/$n.elf"
+[ -f "$elf" ] || { echo "$elf not found: build it first (make -C $d)"; exit 1; }
 app=${PCSX2:-$(ls -d /Applications/PCSX2*.app 2>/dev/null | sort -V | tail -1)}
 [ -n "$app" ] || { echo "PCSX2 not found; set PCSX2=/path/to/PCSX2.app"; exit 1; }
 bin=$(ls "$app"/Contents/MacOS/* | head -1); mkdir -p "$d/build"

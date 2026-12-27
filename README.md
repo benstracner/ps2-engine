@@ -4,7 +4,13 @@ Graphics engine for a third-person action game on the PlayStation 2, in the spir
 
 1. `./setup_mac.sh` once (toolchain, libraries, Python packages)
 2. `source .venv/bin/activate && source env.sh`
-3. `make -C interior` or `make -C lake`
-4. `./run.sh interior` or `./run.sh lake`
+3. `make -C engine`
+4. `./run.sh`
 
-`prebuilt/` has working ELFs if you just want to run them. Project notes, rules and roadmap: `CLAUDE.md`.
+Left stick moves, right stick looks around, hold Circle to run, Select shows the FPS counter.
+
+The first level, `levels/lakehouse/`, joins the two original demos: the study from `interior/` is a cabin on the shore of
+`lake/`. The demos still build on their own (`make -C lake && ./run.sh lake`) and serve as references.
+Design: `docs/ENGINE.md`. Texture sources: `levels/lakehouse/README.md`.
+
+`prebuilt/` has working ELFs of the two demos. Project notes, rules and roadmap: `CLAUDE.md`.

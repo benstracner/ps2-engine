@@ -26,7 +26,7 @@ for ((i = 0; i < max * 5; i++)); do
   kill -0 $p 2>/dev/null || break
 done
 kill $p 2>/dev/null; wait $p 2>/dev/null
-grep -aE 'PERF|TEST|ASSERT|TLB Miss|xception|SHOT' "$out/emu.log" | sed 's/^\[ *[0-9.]*\] //'
+grep -aE 'PERF|PROF|TEST|ASSERT|TLB Miss|xception|SHOT' "$out/emu.log" | sed 's/^\[ *[0-9.]*\] //'
 rm -rf "$out/profile" "$out/host/game.elf"
 py="$here/../../.venv/bin/python"; [ -x "$py" ] || py=python3
 "$py" - "$out/host" <<'P'

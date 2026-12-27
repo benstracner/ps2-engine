@@ -1,0 +1,148 @@
+"""Animation clips of the stand-in, authored from gait data (stride, stance share, joint ranges) and solved with IK, then
+sampled into keyframes: local rotations per bone, pelvis offset, foot contacts. Gait phase 0 = left heel strike.
+A clip exported from Blender can replace any of these: same fields, bind rotations = identity (see skeleton.py)."""
+import numpy as np
+from scipy.interpolate import CubicSpline
+from skeleton import *
+import mesh as ME
+
+D = np.pi / 180
+# ---------------------------------------------------------------- rotations as matrices, quaternions x y z w
+def ax(a, t):
+    a = np.asarray(a, float) / np.linalg.norm(a); K = np.array([[0, -a[2], a[1]], [a[2], 0, -a[0]], [-a[1], a[0], 0]]); return np.eye(3) + np.sin(t) * K + (1 - np.cos(t)) * K @ K
+rx, ry, rz = (lambda t: ax((1, 0, 0), t)), (lambda t: ax((0, 1, 0), t)), (lambda t: ax((0, 0, 1), t))
+def quat(R):
+    q = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1], 1 + np.trace(R)])
+    if q[3] < 1e-3:                                          # half turn: not used by these clips
+        raise ValueError('rotation too large')
+    return q / np.linalg.norm(q)
+def frame(d, h):                                             # orthonormal frame from a limb direction and a hinge axis
+    d = d / np.linalg.norm(d); h = h - d * (h @ d); h = h / np.linalg.norm(h); return np.stack([d, h, np.cross(d, h)], 1)
+FLIP = np.diag([-1.0, 1, 1])
+def mirror(R): return FLIP @ R @ FLIP
+
+HEEL, BALL = np.array([0, -0.095, -0.055]), np.array([0, -0.095, 0.135])      # contact points relative to the ankle
+LEG = [np.linalg.norm(J[B['shinL']] - J[B['thighL']]), np.linalg.norm(J[B['footL']] - J[B['shinL']])]
+
+def foot_path(v):
+    """left ankle (z, y), foot pitch (toes up > 0), toe bend and contact kind as functions of the phase, for the clip's settings v"""
+    st, du, zc, hs, to = v['stride'], v['duty'], v['zc'], v['heel'] * D, v['toe'] * D
+    p1, p2 = v['flat']                                       # flat on the ground between these phases
+    def stance(p):
+        z0 = zc - st * p
+        if p < p1: f = hs * (1 - p / p1) ** 1.5 if hs else 0.0; piv = HEEL; k = 1 if f > 2 * D else 2
+        elif p > p2: f = -to * ((p - p2) / (du - p2)) ** 1.6; piv = BALL; k = 3
+        else: f, piv, k = 0.0, HEEL, 2
+        a = np.array([0, 0.095, z0]) + piv - rx(-f) @ piv; return a[2], a[1], f, (-f if k == 3 else 0.0), k
+    e = 1e-3; a0, a1, b0, b1 = stance(du), stance(du - e), stance(0), stance(e)
+    ks = [du] + [du + (1 - du) * q for q in v['sw_t']] + [1.0]; dv = lambda i, q0, q1: (q1[i] - q0[i]) / e
+    zs = CubicSpline(ks, [a0[0]] + v['sw_z'] + [b0[0]], bc_type=((1, dv(0, a1, a0)), (1, dv(0, b0, b1)))) if v['sw_z'] else None
+    ys = CubicSpline(ks, [a0[1]] + v['sw_y'] + [b0[1]], bc_type=((1, dv(1, a1, a0)), (1, max(-0.9, dv(1, b0, b1)))))
+    fs = CubicSpline(ks, [a0[2]] + [x * D for x in v['sw_f']] + [b0[2]], bc_type=((1, 0), (1, 0)))
+    ts = CubicSpline([du, du + 0.4 * (1 - du), 1.0], [a0[3], 0.1, 0.0], bc_type='clamped')
+    def f(p):
+        p = p % 1.0
+        return stance(p) if p <= du else (float(zs(p)), float(ys(p)), float(fs(p)), float(ts(p)), 0)
+    return f
+
+def solve_leg(hip, ankle, R_foot, R_pelvis, side, out=0.10):
+    """two-bone IK; the knee points where the foot and the pelvis point, a little outwards. Returns world rotations and the reach ratio"""
+    a, b = J[B['shinL']] - J[B['thighL']], J[B['footL']] - J[B['shinL']]
+    if side < 0: a, b = a * [-1, 1, 1], b * [-1, 1, 1]
+    d = ankle - hip; L = np.linalg.norm(d); r = L / (sum(LEG)); L = min(L, sum(LEG) * 0.9985); dn = d / np.linalg.norm(d)
+    fwd = R_foot[:, 2] * 0.5 + R_pelvis[:, 2] * 0.5 + np.array([side * out, 0, 0]); hinge = np.cross(np.array([0, 1.0, 0]) * 0 + -dn, fwd); hinge /= np.linalg.norm(hinge)      # +x for a leg that points down
+    ca = (LEG[0] ** 2 + L ** 2 - LEG[1] ** 2) / (2 * LEG[0] * L); th = ax(hinge, -np.arccos(np.clip(ca, -1, 1))) @ dn          # thigh swings forwards
+    knee = hip + LEG[0] * th; sh = hip + dn * L - knee; h0 = np.array([1.0, 0, 0])
+    return frame(th, hinge) @ frame(a, h0).T, frame(sh, hinge) @ frame(b, h0).T, r
+
+def fk(loc, pel):
+    Rw, P = [None] * NB, np.zeros((NB, 3))
+    for i in range(NB):
+        p = PARENT[i]
+        if p < 0: Rw[i] = loc[i]; P[i] = J[i] + pel
+        else: Rw[i] = Rw[p] @ loc[i]; P[i] = P[p] + Rw[p] @ (J[i] - J[p])
+    return Rw, P
+
+HINGE = np.array([0.8829, 0.4695, 0])                         # elbow axis of the left arm in the bind pose
+def arm(pitch, down, elbow, inward=0.0, twist=0.0, wrist=0.0, curl=20 * D, clav=(0, 0)):
+    """left arm: pitch > 0 swings back, down = angle from the vertical, elbow flex, inward = forearm across the body"""
+    ua = rx(pitch) @ ry(twist) @ rz(down - 28 * D); fa = ax(ME.ARM1, -inward) @ ax(HINGE, -elbow)
+    hand = ax(HINGE, -wrist); s = np.sign(np.cross(ME.S_HW, HAND) @ -ME.S_HN); fg = ax(ME.S_HW, s * curl)
+    return {'clavL': rz(clav[0]) @ ry(clav[1]), 'uarmL': ua, 'farmL': fa, 'handL': hand, 'fingL': fg}
+
+def bell(p, c, w): d = (p - c + 0.5) % 1.0 - 0.5; return np.exp(-(d / w) ** 2)
+
+GAITS = {   # speed m/s, stride m (two steps), duty = stance share. Angles in degrees, lengths in metres
+    'creep': dict(speed=0.80, stride=0.96, duty=0.66, zc=0.285, heel=12, toe=46, flat=(0.10, 0.44), sw_t=[0.36, 0.74], sw_z=[-0.10, 0.235], sw_y=[0.185, 0.125], sw_f=[-34, 4],
+                  width=0.072, out=8, bob=0.010, bobp=0.31, sway=0.026, pyaw=3.5, list=2.5, ptilt=2, lean=3.0, cyaw=3.0, nod=0.6, arm_a=9, arm_m=2, arm_d=8.5, elb=17, elb_a=4, inward=8, curl=22, reach=0.990),
+    'walk': dict(speed=1.75, stride=1.52, duty=0.595, zc=0.352, heel=22, toe=64, flat=(0.100, 0.25), sw_t=[0.30, 0.70], sw_z=[-0.225, 0.290], sw_y=[0.245, 0.140], sw_f=[-50, 6],
+                 width=0.056, out=7, bob=0.025, bobp=0.245, sway=0.022, pyaw=6.5, list=4.0, ptilt=3, lean=4.5, cyaw=6.0, nod=1.2, arm_a=19, arm_m=2, arm_d=8.5, elb=24, elb_a=9, inward=10, curl=26, reach=0.9985),
+    'jog': dict(speed=3.20, stride=2.24, duty=0.375, zc=0.293, heel=10, toe=58, flat=(0.06, 0.186), sw_t=[0.30, 0.66], sw_z=[-0.303, 0.239], sw_y=[0.310, 0.265], sw_f=[-68, -6],
+                width=0.045, out=6, bob=0.030, bobp=0.40, sway=0.012, pyaw=7.5, list=4.0, ptilt=6, lean=9.0, cyaw=9.0, nod=1.5, arm_a=26, arm_m=10, arm_d=11, elb=72, elb_a=12, inward=22, curl=48, reach=0.985),
+    'run': dict(speed=5.00, stride=3.05, duty=0.285, zc=0.276, heel=6, toe=58, flat=(0.05, 0.186), sw_t=[0.30, 0.64], sw_z=[-0.359, 0.175], sw_y=[0.345, 0.310], sw_f=[-84, -16],
+                width=0.034, out=5, bob=0.036, bobp=0.382, sway=0.008, pyaw=9.5, list=4.5, ptilt=9, lean=13.5, cyaw=12.0, nod=1.8, arm_a=37, arm_m=12, arm_d=13, elb=88, elb_a=16, inward=28, curl=58, reach=0.985),
+}
+NF = 32
+def gait(v, info):
+    path = foot_path(v); W = 2 * np.pi; wave = lambda p: v['bob'] * np.cos(2 * W * (p - v['bobp']))
+    def pose(p, base):
+        loc = {n: np.eye(3) for n in NAMES}
+        yaw = -v['pyaw'] * D * np.cos(W * (p - 0.02)); lst = v['list'] * D * np.sin(W * (p + 0.07)); tilt = v['ptilt'] * D + 0.8 * D * np.cos(2 * W * p)
+        loc['pelvis'] = ry(yaw) @ rx(tilt) @ rz(lst); pel = np.array([v['sway'] * np.sin(W * (p - 0.03)), base + wave(p), 0.012 * np.cos(2 * W * (p - 0.1))])
+        # chest: turned against the pelvis, a little late; leans; the upper back takes the larger part
+        cy = v['cyaw'] * D * np.cos(W * (p - 0.05)); lean = (v['lean'] + v['nod'] * np.cos(2 * W * (p - 0.06))) * D; cr = -0.35 * lst + 1.0 * D * np.sin(W * (p - 0.05))
+        chest = ry(cy) @ rx(lean) @ rz(cr); s1 = ry(yaw + (cy - yaw) * 0.40) @ rx(tilt + (lean - tilt) * 0.45) @ rz(lst + (cr - lst) * 0.45)
+        loc['spine1'] = loc['pelvis'].T @ s1; loc['spine2'] = s1.T @ chest
+        head = ry(0.20 * cy) @ rx((2.0 + 0.25 * v['lean'] + 0.7 * v['nod'] * np.cos(2 * W * (p - 0.13))) * D) @ rz(0.25 * cr); nk = ry(0.55 * cy) @ rx(lean * 0.75 + 4 * D) @ rz(0.6 * cr)
+        loc['neck'] = chest.T @ nk; loc['head'] = nk.T @ head
+        for sd, q in (('L', p), ('R', p + 0.5)):
+            sw = np.cos(W * (q - 0.03)); el = np.cos(W * (q - 0.10)); wr = np.cos(W * (q - 0.16))                # +1 = arm at the back; each joint follows late
+            a = arm((v['arm_m'] + v['arm_a'] * sw) * D, (v['arm_d'] + 1.5 * sw) * D, (v['elb'] - v['elb_a'] * el) * D, v['inward'] * (1 - 0.5 * el) * D, -6 * D, (4 - 7 * wr) * D, v['curl'] * D,
+                    ((1.5 + 0.05 * v['arm_a']) * D * np.cos(2 * W * (q - 0.1)) * 0.5, 0.16 * v['arm_a'] * sw * D))
+            for k, R in a.items(): loc[k[:-1] + sd] = R if sd == 'L' else mirror(R)
+        Rw, P = fk([loc[n] for n in NAMES], pel); worst = 0; con = []
+        for sd, s, q in (('L', 1, p), ('R', -1, p + 0.5)):
+            z, y, f, tb, k = path(q); Rf = ry(s * v['out'] * D) @ rx(-f); con.append(k)
+            ank = np.array([s * v['width'] + 0.0, y, z]); ank[0] += s * 0.012 * np.sin(np.pi * np.clip((q % 1 - v['duty']) / (1 - v['duty']), 0, 1))     # the swinging foot passes slightly outside
+            th, sh, r = solve_leg(P[B['thigh' + sd]], ank, Rf, Rw[0], s); worst = max(worst, r)
+            loc['thigh' + sd] = Rw[0].T @ th; loc['shin' + sd] = th.T @ sh; loc['foot' + sd] = sh.T @ Rf; loc['toe' + sd] = rx(-tb)
+        return loc, pel, con, worst
+    base = 0.02
+    for _ in range(400):                                      # highest pelvis at which no leg is over-stretched
+        w = max(pose(i / NF, base)[3] for i in range(NF))
+        if w <= v['reach']: break
+        base -= 0.0025
+    fr = [pose(i / NF, base)[:3] for i in range(NF)]; kn = [2 * np.arccos(np.clip(quat(f[0]['shinL'])[3], -1, 1)) / D for f in fr]
+    info.append('%-6s %.2f m/s, stride %.2f m, %.2f s, pelvis %+.3f m, knee bend %.0f..%.0f deg' % (v['name'], v['speed'], v['stride'], v['stride'] / v['speed'], base, min(kn), max(kn)))
+    return dict(name=v['name'], speed=v['speed'], stride=v['stride'], time=v['stride'] / v['speed'], frames=fr)
+
+def idle(info):
+    n, T = 40, 6.4; W = 2 * np.pi; fr = []
+    def pose(t, base):
+        loc = {k: np.eye(3) for k in NAMES}; br = np.sin(2 * W * t - 0.6) + 0.18 * np.sin(4 * W * t - 1.2); sh = np.sin(W * t) + 0.15 * np.sin(3 * W * t + 1)      # two breaths and one shift of weight per loop
+        loc['pelvis'] = ry((3 + 1.2 * sh) * D) @ rx(1.0 * D) @ rz(1.5 * sh * D); pel = np.array([0.017 * sh, base - 0.0025 * sh * sh + 0.0015 * br, 0.004 * np.sin(W * t + 1)])
+        s1 = ry(1.5 * D) @ rx((1.5 - 0.4 * br) * D) @ rz(-0.3 * sh * D); chest = ry(-1.0 * D) @ rx((3.0 - 1.3 * br) * D) @ rz(-0.9 * sh * D)
+        loc['spine1'] = loc['pelvis'].T @ s1; loc['spine2'] = s1.T @ chest; look = np.sin(W * t + 2.2) + 0.4 * np.sin(2 * W * t + 0.5)
+        nk = ry(0.8 * look * D) @ rx(5.5 * D) @ rz(-0.3 * sh * D); head = ry(2.6 * look * D) @ rx((3.0 + 0.5 * br) * D) @ rz(0.4 * sh * D); loc['neck'] = chest.T @ nk; loc['head'] = nk.T @ head
+        for sd, s in (('L', 1), ('R', -1)):
+            a = arm((1.0 + 1.0 * s + 0.5 * sh) * D, (8.5 + 0.6 * br + 0.5 * s * sh) * D, (17 + 3 * s - 0.8 * br) * D, 9 * D, -8 * D, 5 * D, (24 + 3 * s) * D, ((0.8 + 1.3 * br) * D, 0))
+            for k, R in a.items(): loc[k[:-1] + sd] = R if sd == 'L' else mirror(R)
+        Rw, P = fk([loc[k] for k in NAMES], pel); worst = 0
+        for sd, s, z, o in (('L', 1, 0.045, 10), ('R', -1, -0.045, 14)):
+            Rf = ry(s * o * D); th, sn, r = solve_leg(P[B['thigh' + sd]], np.array([s * 0.112, 0.095, z - 0.02]), Rf, Rw[0], s, 0.16); worst = max(worst, r)
+            loc['thigh' + sd] = Rw[0].T @ th; loc['shin' + sd] = th.T @ sn; loc['foot' + sd] = sn.T @ Rf
+        return loc, pel, [2, 2], worst
+    base = 0.02
+    while max(pose(i / n, base)[3] for i in range(n)) > 0.990: base -= 0.002
+    info.append('idle   %.1f s loop, pelvis %+.3f m' % (T, base))
+    return dict(name='idle', speed=0.0, stride=0.0, time=T, frames=[pose(i / n, base)[:3] for i in range(n)])
+
+def build():
+    info = []; out = [idle(info)]
+    for k, v in GAITS.items(): v['name'] = k; out.append(gait(v, info))
+    for c in out:                                             # to arrays, quaternions made continuous in time
+        q = np.array([[quat(f[0][n]) for n in NAMES] for f in c['frames']])
+        for i in range(1, len(q)): s = np.sign((q[i] * q[i - 1]).sum(-1)); q[i] *= np.where(s == 0, 1, s)[:, None]
+        c['q'] = q; c['pel'] = np.array([f[1] for f in c['frames']]); c['con'] = np.array([f[2] for f in c['frames']])
+    return out, info
+if __name__ == '__main__': print('\n'.join(build()[1]))

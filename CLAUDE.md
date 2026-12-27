@@ -9,12 +9,12 @@ Owner's setup: MacBook Air M1 with PCSX2. No real PS2 yet (may get one), so stay
 
 ## Decisions already made
 - `interior` and `lake` set the visual direction: the owner likes both. Both confirmed working in PCSX2 on 2026-12-25
-  (interior holds 30 FPS there). The lake's PCSX2 frame rate has not been reported.
+  (interior holds 30 FPS there). They are now merged into one level, `levels/lakehouse`, at golden hour.
 - The earlier alpine town is dropped. Do not revive it. Only its skeleton, animation and camera code is kept, in
   `reference/character`. The character model itself is to be replaced.
 - No cel shading. No time of day: sunlight is static and baked.
 - Pushing the right stick right must turn the view right. In this code that is `yaw -= in->rx` (it was reversed once).
-- Circle is run. X is unassigned. R2 (also run) and L1/R1 (turn the camera) are demo leftovers and can be reassigned.
+- Left stick moves, right stick looks, Circle is run, Select toggles the FPS counter. Everything else is unassigned.
 - Textures come from Poly Haven (CC0). Pulling free-use images from the web is fine with the owner. The GitHub repo is
   public, so use only CC0 or similarly free sources and record where each file came from.
 - **Frame rate: a stable 30 FPS or better, everywhere.** This is a hard floor, not an average (decided 2026-12-26).
@@ -23,20 +23,29 @@ Owner's setup: MacBook Air M1 with PCSX2. No real PS2 yet (may get one), so stay
 ## Layout
 | Path | What it is |
 |---|---|
-| `interior/`, `lake/` | Two self-contained demos, each with its own diverged copy of the renderer (see each README) |
+| `engine/` | The engine: VU1 microcode, renderer, packer, player and camera. Design and contracts: `docs/ENGINE.md` |
+| `levels/lakehouse/` | The first level: the study as a cabin on the lakeshore (tools, bake, packed `data/level.bin`) |
+| `tools/pcsx2/ps2test.sh` | Boots an ELF in a private PCSX2 profile, prints timings, saves screenshots (about 6 s) |
+| `interior/`, `lake/` | Frozen references: two self-contained demos, each with its own diverged copy of the renderer (see each README) |
 | `reference/character/` | Skeleton, animation, follow camera (not compiled) |
 | `tools/emutest/` | Headless PS2 test runner built on the Play! emulator (Linux only as written: EGL, GLEW) |
 | `prebuilt/` | Known-good ELFs |
 | `env.sh`, `setup_mac.sh`, `run.sh` | Toolchain paths, one-time Mac setup, boot in PCSX2 |
 
-Within a demo, `src/main_ps2.c` is the PS2 side (IOP, pad, VRAM, DMA) and `src/render.c` does transform, clipping
+Within an old demo, `src/main_ps2.c` is the PS2 side (IOP, pad, VRAM, DMA) and `src/render.c` does transform, clipping
 and batching on the EE. `src/main_host.c` is a PC renderer, `tools/` is the offline pipeline, and `data/` holds its
 output, which is linked into the ELF.
 
 ## Build and test
 ```
 source .venv/bin/activate && source env.sh
-make -C interior          # build/interior.elf
+make -C engine            # build/lakehouse.elf
+make -C engine pack       # after a level change: level contract files -> level.bin
+./run.sh                  # play it in PCSX2
+tools/pcsx2/ps2test.sh engine/build/lakehouse.elf /tmp/out 50 tour shots   # speed and pictures of the standard views
+tools/pcsx2/ps2test.sh engine/build/lakehouse.elf /tmp/out2 60 walk        # scripted walk, worst frame
+engine/tools/chr/run_tests.sh /tmp/chr                                     # controls, foot sliding, camera checks (20 s)
+make -C interior          # an old demo: build/interior.elf
 make -C interior bake     # regenerate data/ (path tracing; both demos together took under 10 min on 2 cores)
 make -C interior host     # PC renderer: ./build/host --cam x y z yaw pitch out.ppm (run from the demo folder)
 ./run.sh interior         # boot in PCSX2
@@ -45,9 +54,9 @@ make -C interior host     # PC renderer: ./build/host --cam x y z yaw pitch out.
   byte for byte. Expect small floating-point differences on a Mac.
 - **The PC renderer is not proof that the ELF works.** It reads the vertex stream and skips the DMA, GIF tags,
   register setup and pad. It once looked perfect while both ELFs showed a black screen. Always boot the real ELF.
-- `setup_mac.sh`, `run.sh` and the macOS branch of the Makefiles were written on Linux and have not been run on a
-  Mac. Fix them first if they fail. The prebuilt toolchain may be Intel-only and need Rosetta
-  (`softwareupdate --install-rosetta`).
+- The Mac setup works (2026-12-26): native arm64 toolchain in `~/ps2dev`, PCSX2 v2.8.2.
+- `ps2test.sh` turns off the "instant VU1" speed hack, which the owner's own PCSX2 has on. Timings are repeatable, but
+  PCSX2 models neither EE cache misses nor GS fill time, so real hardware is slower. Keep margin.
 - `tools/emutest`: `cmake -S . -B b -DPLAY=/path/to/Play-` (clone with submodules), then
   `ps2test game.elf outprefix 12 24` saves screenshots at those seconds and scripts pad input between them.
 
@@ -62,28 +71,21 @@ make -C interior host     # PC renderer: ./build/host --cam x y z yaw pitch out.
 6. FlushCache before DMA: the DMA controller reads main RAM, not the data cache.
 
 ## Budgets
-| | Interior | Lake |
+Measured in PCSX2 on 2026-12-26 with `ps2test.sh`, EE milliseconds per frame (33.3 = 30 FPS; the goal is 14):
+| | Old demo | Engine |
 |---|---|---|
-| Triangles drawn per frame | about 3k | about 18-31k |
-| FPS in Play! (approximate timing) | 60 | about 15 |
-| FPS in PCSX2 (owner's Mac) | 30 | not reported |
-| VRAM used | 92% | 98% |
+| Interior | 16.7 | 2.7 |
+| Lake | 83 | 6.0 |
+| Lakehouse, worst standard view / worst frame of the walk | - | 10.6 / 12.3 |
 
-All geometry work runs on the EE core; **VU0 and VU1 are unused**. The on-screen counter shows FPS and thousands of
-triangles (Select toggles it).
+The old demos do all geometry work on the EE core. The engine does it on VU1 and streams textures through 53 VRAM slots.
 
 ## Roadmap (suggested; confirm changes of direction with the owner)
-1. **One engine.** Merge the two renderers into a shared `engine/`, with each place as a level it loads. The lake's
-   renderer has the newer blend modes, mipmaps and mixed texture sizes; the interior's has the mirror floor, shafts,
-   dust and fire flicker. Keep both levels looking the same as `prebuilt/`.
-2. **Speed.** Move transform, clipping and lighting to VU1 microcode. Find out why the interior shows 30 FPS in PCSX2.
-   A Souls-like needs steady timing, and the character, enemies and game logic still have to fit in the frame.
-3. **Milestone 1:** a new, more detailed character walking around the study, lit by the room, at a steady 30 FPS or
-   better. The room lighting is baked into textures, so moving characters need light probes baked per level.
-4. **Milestone 2:** the same character at the lakeshore.
-5. **Souls-like basics:** lock-on camera, dodge and stamina, attack animations with blending, hit detection, one enemy,
+1. **One engine, one map, a character:** done 2026-12-26 (VU1 renderer, `lakehouse`, neutral stand-in with probe lighting).
+2. **Speed margin** for real hardware: fewer textures per view indoors, mips by distance, group culling on VU0.
+3. **Souls-like basics:** lock-on camera, dodge and stamina, attack animations with blending, hit detection, one enemy,
    collision with stairs and slopes, sound.
-6. **Content pipeline:** Blender export, texture streaming (VRAM is nearly full per level), loading from disc.
+4. **Content pipeline:** Blender export, loading levels from disc.
 
 ## Open questions for the owner
 - What is the setting, and what does the final player character look like?

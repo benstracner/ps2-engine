@@ -27,3 +27,6 @@ int   game_meshes(Game *g, const DynMesh **out);                   // poses, ski
 // Game textures: 128x128 RGBA8 (alpha 128 = 1.0), palettised by the packer from engine/tools/chr output.
 typedef struct { const char *name; } GameTex;
 int   game_textures(const GameTex **out);
+
+void  game_place(Game *g, Vec3 pos, float yaw);                    // teleport: feet at pos, camera settled behind
+Vec3  game_player(const Game *g, float *yaw, float *speed);        // feet position; yaw and speed may be NULL

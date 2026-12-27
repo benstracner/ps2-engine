@@ -53,7 +53,12 @@ engine/                   --> engine/build/lakehouse.elf (and build/host, the PC
 - `textures`: list of `{name, mips: bool, alpha: none|cutout|blend}` in `TEX` order
 - `spawn {pos, yaw}`, `sun {dir, color, energy}`, `lake {x0,z0,x1,z1}`
 - `zones`: `in: {boxes: [[x0,y0,z0,x1,y1,z1], ...], gain}`, `out: {gain}`. `gain` is the eye-adaptation target exposure
-  multiplier while the camera is in that zone.
+  multiplier while the camera is in that zone. Optional in `in`: `max_view_dist` with `view_center [x,z]`: from farther
+  away the room is not drawn at all (the level must then close the windows with opaque cards of its own).
+- Optional: `views`: list of `{name, pos, yaw, pitch}` for `tour`; `floor_plane {y}`: the plane of the floor mirror;
+  `lod_bias` per texture (added to the mip level constant); npz `TO` f4 (m,2): LOD anchor x,z per triangle, so that all
+  triangles of one object switch together (without it: a 16 m grid). A `cls` of `shaft` or a `flicker` material means the
+  level brings its own light shafts or fire glow, and the engine then only adds the dust.
 - `portals`: list of `{name, corners: [4 x xyz], outward: xyz}`: every window and door opening between `in` and `out`
 - `collision`: `heightfield {x0,z0,cell,nx,nz}` with array `HF` f4 (nx,nz) in the npz (row = x); `floors`: list of
   `{x0,z0,x1,z1,y0,y1,axis}` (flat when y0 = y1, else a ramp from y0 to y1 along `axis` x or z; use ramps for steps);
@@ -74,9 +79,10 @@ Everything goes through one VIF1 DMA chain built by the EE each frame.
 - **VU1 path (nearly all geometry).** pack.py cuts meshes into small, spatially tight chunks of ready-made VU batches that stay
   in main RAM and are sent by DMA `ref` tags. The EE only culls chunks and writes tags. Microcode does transform, perspective,
   back-face and guard-band rejection (ADC bit), fog-free colour, STQ, and XGKICK with double buffering.
-- **Clipped path (EE).** Only triangles that really cross the near plane or the guard band.
+- **Clipped path (EE).** Only triangles that really cross the near plane or the guard band. VU0 repeats VU1's own test on the
+  batches near the camera to find them, so both agree on every vertex.
 - **Texture cache.** VRAM is a set of slots; textures live in main RAM and are uploaded in the same DMA chain just before
-  first use, LRU replaced. Total level textures may be far larger than VRAM; textures used in one frame should not be.
+  first use; the slot needed last according to the previous frame's bind order is replaced. Total level textures may be far larger than VRAM; textures used in one frame should not be.
 - **Zones and portals.** Inside, outdoor geometry is culled against the visible portals; outside, the room is drawn only when a
   portal can be seen. The lake mirror pass is skipped when no water can be seen.
 - **Post.** Bloom (downsample, blur, add), eye adaptation (framebuffer gain eased between zones), vignette.
@@ -84,9 +90,13 @@ Everything goes through one VIF1 DMA chain built by the EE each frame.
 
 ## Test arguments of the ELF (`tools/pcsx2/ps2test.sh elf outdir seconds args...`)
 - `view x y z yaw pitch [name]`: fixed camera, prints PERF, saves `host:<name>.tga`, prints `TEST DONE`
-- `tour`: runs the level's list of standard views, one PERF line each, plus the worst one
-- `walk`: scripted controller input through `game_update` (out of the door, to the jetty and back), PERF for the worst frame
-- PERF line: `PERF <name> frame_us= ee_us= wait_us= tris_vu= tris_ee= tex_up= fps=`
+- `tour`: runs the level's list of standard views, one PERF line each, plus the worst one. `tour shots` saves
+  screenshots too. The last three views put the character close to the camera (room, jetty, over the water)
+- `walk`: scripted controller input through `game_update` (out of the door, to the jetty and back), PERF for the worst frame.
+  `walk n` saves a screenshot every n frames
+- PERF line: `PERF <name> frame_us= ee_us= wait_us= tris_vu= tris_ee= tex_up= fps=` plus `gpu_us=` (VIF1 start to the GS FINISH signal: VU1, DMA and uploads;
+  PCSX2 does not time pixel fill, use the fill counts of `engine/build/host`), `scan=` batches tested on VU0, `chain_qw=`.
+  The PROF line splits `ee_us` by part of the frame.
 
 ## Who owns what
 | Area | Directory |
