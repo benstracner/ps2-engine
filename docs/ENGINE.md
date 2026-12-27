@@ -1,0 +1,96 @@
+# Engine design and contracts
+
+One engine (`engine/`), one level so far (`levels/lakehouse/`: the study from `interior/` as a cabin on the shore of
+`lake/`), one ELF. `interior/` and `lake/` stay frozen as visual references. Do not edit them.
+
+## The rule that outranks the others: 30 FPS, always
+Every frame must finish inside 2 vsyncs (33.3 ms) everywhere the player can stand and look.
+- Budget at the worst view: **EE 14 ms** (game 3, character 2, culling + DMA lists 4, clipped path 5), **VU1 24 ms**,
+  GS fill under 5 Mpixel textured. Total frame work at most **28 ms** in `tools/pcsx2/ps2test.sh`.
+- PCSX2 does not model EE cache misses, bus contention or GS fill time, so real hardware is slower. Leave margin, count
+  fill in the PC renderer, and never trade the margin away for detail.
+- Baseline measured 2026-12-26 (EE time per frame): interior 16.7 ms; lake 83 ms (about 2 us per input triangle).
+
+## Conventions
+Metres, +y up. `fwd = (sin yaw cos pitch, sin pitch, cos yaw cos pitch)`, `right = (-fwd.z, 0, fwd.x)`. Yaw decreases when
+the right stick goes right (`yaw -= in->rx`), pitch increases when it goes up. Water plane at y = 0. Vertex colour 128 = 1.0.
+Outside faces are counter-clockwise (normal = (b-a) x (c-a)).
+
+## Level map: `lakehouse`
+Lake coordinates are the world coordinates. The room of `interior/tools/build_scene.py` is turned 180 degrees about y and
+placed on the shore near the jetty (centre about x = 4, z = -108, final value in `level.json`), so its big south windows
+face the lake and the low sun. One sun for everything: the lake's, `normalize(-0.42, 0.105, 0.90)`. A real door leads out to a
+porch with a view of the jetty. The player walks in and out with no loading. The sunset comes in almost level, so the light
+reaches the bookshelf wall: the study keeps its materials and mood, but goes from late morning to golden hour.
+
+## Data flow
+```
+levels/lakehouse/tools/*  --> build/scene.npz + build/level.json      (generic, "level contract" below)
+engine/tools/pack.py      --> levels/lakehouse/data/level.bin          (VU1-ready packets, textures, collision, probes)
+engine/                   --> engine/build/lakehouse.elf (and build/host, the PC renderer)
+```
+`data/level.bin` is committed, `build/` is not.
+
+### Level contract (written by the level tools, read by engine/tools/pack.py)
+`scene.npz`:
+| Array | Type | Meaning |
+|---|---|---|
+| `P` | f4 (n,3) | position, world metres |
+| `UV` | f4 (n,2) | texture repeats |
+| `C` | u1 (n,4) | baked colour and alpha, 128 = 1.0 |
+| `T` | i4 (m,3) | triangles |
+| `TM` | i4 (m) | material index per triangle |
+| `TEX` | u1 (k,128,128,4) | sRGB texels, alpha 128 = 1.0 |
+
+`level.json`:
+- `materials`: list of `{name, tex, flags, zone, passes, order, min_dist, max_dist, cls}`
+  - `flags`: subset of `blend cutout twosided add mul water floor scroll_water scroll_cloud scroll_mist flicker`
+  - `zone`: `out` or `in`. `passes`: subset of `main lake_mirror floor_mirror`. `order`: draw order inside a pass (int).
+  - Geometry in `lake_mirror` is **already clipped offline** to y >= 0 (split triangles that cross the water; leave out what
+    can never be seen reflected), so the console never clips against the water plane. Same for `floor_mirror` and the floor.
+    Give a triangle that differs between passes its own copy with its own material.
+  - `min_dist`/`max_dist`: horizontal camera distance LOD range, 0 = none. LOD is chosen per packed chunk.
+- `textures`: list of `{name, mips: bool, alpha: none|cutout|blend}` in `TEX` order
+- `spawn {pos, yaw}`, `sun {dir, color, energy}`, `lake {x0,z0,x1,z1}`
+- `zones`: `in: {boxes: [[x0,y0,z0,x1,y1,z1], ...], gain}`, `out: {gain}`. `gain` is the eye-adaptation target exposure
+  multiplier while the camera is in that zone.
+- `portals`: list of `{name, corners: [4 x xyz], outward: xyz}`: every window and door opening between `in` and `out`
+- `collision`: `heightfield {x0,z0,cell,nx,nz}` with array `HF` f4 (nx,nz) in the npz (row = x); `floors`: list of
+  `{x0,z0,x1,z1,y0,y1,axis}` (flat when y0 = y1, else a ramp from y0 to y1 along `axis` x or z; use ramps for steps);
+  `boxes`: list of `[x0,y0,z0,x1,y1,z1]`; `cylinders`: list of `[x,z,r,y0,y1]`; `bounds [x0,z0,x1,z1]`; `min_ground`
+  (deepest y the player may wade to)
+- `probes`: list of regions `{zone, x0,y0,z0, dx,dy,dz, nx,ny,nz, first}` into npz `PR` f4 (N,13): 12 values = irradiance as
+  SH L1 per colour channel, order `r0 rx ry rz g0 ... bz`, already convolved so that E(n) = c0 + dot(c.xyz, n), **without**
+  the direct sun; then sun visibility 0..1. Index = ((ix*ny)+iy)*nz+iz. Bad probes (inside walls) are filled from neighbours.
+- `fx`: `shafts` (8 corners each: 4 at the glass, 4 at the end), `fires` `{pos, w, h}`
+- `exposure {in, out}`: the exposure each zone was graded with (for matching the character)
+
+### Runtime contract
+C interfaces are fixed in `engine/src/level_api.h` (world queries) and `engine/src/game.h` (player and camera). The game
+code never includes PS2 headers and must also build with the Mac compiler.
+
+## Rendering plan
+Everything goes through one VIF1 DMA chain built by the EE each frame.
+- **VU1 path (nearly all geometry).** pack.py cuts meshes into small, spatially tight chunks of ready-made VU batches that stay
+  in main RAM and are sent by DMA `ref` tags. The EE only culls chunks and writes tags. Microcode does transform, perspective,
+  back-face and guard-band rejection (ADC bit), fog-free colour, STQ, and XGKICK with double buffering.
+- **Clipped path (EE).** Only triangles that really cross the near plane or the guard band.
+- **Texture cache.** VRAM is a set of slots; textures live in main RAM and are uploaded in the same DMA chain just before
+  first use, LRU replaced. Total level textures may be far larger than VRAM; textures used in one frame should not be.
+- **Zones and portals.** Inside, outdoor geometry is culled against the visible portals; outside, the room is drawn only when a
+  portal can be seen. The lake mirror pass is skipped when no water can be seen.
+- **Post.** Bloom (downsample, blur, add), eye adaptation (framebuffer gain eased between zones), vignette.
+- **Character.** Lit from probes plus the sun with a tonemap table, a specular/rim term, and a shadow.
+
+## Test arguments of the ELF (`tools/pcsx2/ps2test.sh elf outdir seconds args...`)
+- `view x y z yaw pitch [name]`: fixed camera, prints PERF, saves `host:<name>.tga`, prints `TEST DONE`
+- `tour`: runs the level's list of standard views, one PERF line each, plus the worst one
+- `walk`: scripted controller input through `game_update` (out of the door, to the jetty and back), PERF for the worst frame
+- PERF line: `PERF <name> frame_us= ee_us= wait_us= tris_vu= tris_ee= tex_up= fps=`
+
+## Who owns what
+| Area | Directory |
+|---|---|
+| Renderer, packer, PC renderer, ELF main | `engine/` except the files below |
+| Player, camera, character model and animation | `engine/src/game.[ch]`, `engine/src/character.[ch]`, `engine/tools/chr/` |
+| Map, bake, probes, collision | `levels/lakehouse/` |
