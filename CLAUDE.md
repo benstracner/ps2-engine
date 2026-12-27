@@ -15,7 +15,10 @@ Owner's setup: MacBook Air M1 with PCSX2. No real PS2 yet (may get one), so stay
 - No cel shading. No time of day: sunlight is static and baked.
 - Pushing the right stick right must turn the view right. In this code that is `yaw -= in->rx` (it was reversed once).
 - Circle is run. X is unassigned. R2 (also run) and L1/R1 (turn the camera) are demo leftovers and can be reassigned.
-- Textures come from Poly Haven (CC0). Pulling images from the web is fine with the owner.
+- Textures come from Poly Haven (CC0). Pulling free-use images from the web is fine with the owner. The GitHub repo is
+  public, so use only CC0 or similarly free sources and record where each file came from.
+- **Frame rate: a stable 30 FPS or better, everywhere.** This is a hard floor, not an average (decided 2026-12-26).
+- The player character is a neutral stand-in for now; the real design comes later (decided 2026-12-26).
 
 ## Layout
 | Path | What it is |
@@ -83,5 +86,4 @@ triangles (Select toggles it).
 6. **Content pipeline:** Blender export, texture streaming (VRAM is nearly full per level), loading from disc.
 
 ## Open questions for the owner
-- Who is the player character, and what is the setting?
-- Target frame rate: steady 30, or 60?
+- What is the setting, and what does the final player character look like?
