@@ -58,7 +58,14 @@ static void add_clip(const ChrClip *k, float t, float w, Quat *q, Vec3 *pel)    
 static void spring(float *x, float *v, float target, float k, float damp, float dt)       // damp 1 = no overshoot
 { *v += ((target - *x) * k - *v * 2 * damp * fm_sqrt(k)) * dt; *x += *v * dt; }
 
-static Vec3 ground_at(const Chr *c, float x, float z) { return v3(x, level_ground(c->l, x, z, c->mv.pos.y, 0.42f), z); }
+// Ground under a foot. More than a slope away from the body's own ground it belongs to something else (beyond a wall, below a
+// ledge): the foot then stays at the body's height instead of reaching for it.
+static float foot_ground(const Chr *c, float x, float z)
+{
+    const float y = c->mv.pos.y, g = level_ground(c->l, x, z, y, 0.42f), dx = x - c->mv.pos.x, dz = z - c->mv.pos.z;
+    return fm_abs(g - y) > 0.06f + 0.75f * fm_sqrt(dx * dx + dz * dz) ? y : g;
+}
+static Vec3 ground_at(const Chr *c, float x, float z) { return v3(x, foot_ground(c, x, z), z); }
 
 // Plants a foot at its present place: locks the contact point, its heading and the slope under it.
 static void plant(Chr *c, Foot *f, Vec3 contact, Vec3 fwd)
@@ -73,7 +80,9 @@ static void solve_leg(Chr *c, int s, Vec3 ankle, Quat foot, Vec3 fwd_pelvis)
 {
     const u8 *b = LEG[s]; Vec3 hip = c->wp[b[0]], d = v3sub(ankle, hip), fw = q_rot(foot, v3(0, 0, 1));
     const float L0 = CHR_LEG0, L1 = CHR_LEG1, LM = (L0 + L1) * 0.9985f;
-    float L = fm_sqrt(v3dot(d, d)); Vec3 dn = v3scale(d, 1.0f / (L + 1e-6f)); if (L > LM) L = LM;
+    float L = fm_sqrt(v3dot(d, d)); Vec3 dn = v3scale(d, 1.0f / (L + 1e-6f));
+    // the knee's angle changes ever faster towards full stretch: slow down over the last centimetres instead of locking
+    const float LS = (L0 + L1) * 0.975f; if (L > LS) L = LS + (LM - LS) * fm_ease((L - LS) / (LM - LS));
     // the knee points between the foot's and the pelvis' heading, slightly outwards
     Vec3 side = v3(fwd_pelvis.z, 0, -fwd_pelvis.x), pole = v3add(v3add(fw, fwd_pelvis), v3scale(side, s ? -0.2f : 0.2f));
     Vec3 hinge = v3norm(v3cross(pole, dn));
@@ -112,7 +121,8 @@ void chr_update(Chr *c, const ChrMove *m, float dt)
 {
     c->mv = *m;
     // ---- which two clips, and how far along
-    c->spd += (m->speed - c->spd) * fm_ease(12 * dt); if (m->speed == 0 && c->spd < 0.02f) c->spd = 0;
+    c->spd += fm_max((m->speed - c->spd) * fm_ease(12 * dt), -12 * dt);          // no faster than the player brakes: a wall stops them at once
+    if (m->speed == 0 && c->spd < 0.02f) c->spd = 0;
     int k = 0; while (k < CHR_NCLIPS - 2 && c->spd >= CHR_CLIP[k + 1].speed) k++;
     const ChrClip *A = &CHR_CLIP[k], *B = &CHR_CLIP[k + 1];
     float w = fm_clamp((c->spd - A->speed) / (B->speed - A->speed), 0, 1), stride = k ? A->stride + (B->stride - A->stride) * w : B->stride * (0.5f + 0.5f * w);
@@ -146,35 +156,37 @@ void chr_update(Chr *c, const ChrMove *m, float dt)
     }
 
     // ---- feet: a planted foot keeps its contact point, heading and slope in the world until the clip lifts it
-    const ChrClip *D = w > 0.5f ? B : A; int fr = (int)(w > 0.5f ? tb : ta); if (fr >= D->frames) fr = 0;
+    const int lead = w > 0.5f || k == 0;                    // the idle clip never lifts a foot: starting and stopping go by the walk
+    const ChrClip *D = lead ? B : A; int fr = (int)(lead ? tb : ta); if (fr >= D->frames) fr = 0;
     Vec3 fwd = v3(fm_sin(m->yaw), 0, fm_cos(m->yaw)), ank[2]; Quat fq[2]; float need = 0;
     for (int s = 0; s < 2; s++) {
-        Foot *f = &c->foot[s]; int kind = standing ? 2 : D->contact[fr][s]; const u8 *b = LEG[s]; Vec3 a0 = c->wp[b[2]], fdir;
+        // the pose is a blend of two frames: the foot is let go as soon as the second one lifts it
+        Foot *f = &c->foot[s]; int kind = standing ? 2 : D->contact[fr][s] && D->contact[fr + 1 < D->frames ? fr + 1 : 0][s] ? D->contact[fr][s] : 0; const u8 *b = LEG[s]; Vec3 a0 = c->wp[b[2]], fdir;
+        const float was_y = f->off.y + f->ease_y; int mode;       // how the foot's height is found this time
         if (f->step_t > 0) kind = 0;
-        // heading and slope
-        if (kind) f->dyaw = fm_clamp(fm_wrap(f->yaw - m->yaw), -0.7f, 0.7f); else f->dyaw -= f->dyaw * fm_ease(12 * dt);
+        // heading and slope (f->yaw is only valid while planted)
+        if (kind && f->planted) f->dyaw = fm_clamp(fm_wrap(f->yaw - m->yaw), -0.7f, 0.7f); else f->dyaw -= f->dyaw * fm_ease(12 * dt);
         if (!kind) f->slope_to = 0;
         f->slope += (f->slope_to - f->slope) * fm_ease(18 * dt);
         fq[s] = q_mul(q_yaw(f->dyaw), c->wq[b[2]]); fdir = q_rot(fq[s], v3(0, 0, 1));
         if (fm_abs(f->slope) > 0.01f) { Vec3 ax = v3norm(v3(fdir.z, 0, -fdir.x)); fq[s] = q_mul(q_small(-f->slope * ax.x, 0, -f->slope * ax.z), fq[s]); }
         Vec3 rel = q_rot(fq[s], kind == 1 || (kind == 2 && f->planted == 1) ? HEEL : (kind == 2 && !f->planted ? HEEL : BALL)), ct = v3add(a0, rel);
         if (kind) {
-            int ref = kind == 3 || f->planted == 3 || f->planted == 2 ? 3 : 1;           // heel until the foot is flat, then the ball
-            if (kind == 2 && f->planted == 1) ref = 3;
+            int ref = kind == 1 && f->planted < 2 ? 1 : 3;                               // heel until the foot is flat, then the ball
             rel = q_rot(fq[s], ref == 3 ? BALL : HEEL); ct = v3add(a0, rel);
             if (!f->planted) { plant(c, f, v3add(ct, f->off), fdir); f->yaw = m->yaw + f->dyaw; }
             else if (ref != f->ref) { Vec3 o = v3add(f->ank, rel); o = ground_at(c, o.x, o.z); f->lock = o; }
-            f->ref = ref; f->planted = kind;
+            f->ref = ref; f->planted = kind; mode = 1 + ref;
             Vec3 off = v3sub(f->lock, ct); float r = off.x * off.x + off.z * off.z, lim = 0.30f;
             if (r > lim * lim) { float g = lim / fm_sqrt(r); off.x *= g; off.z *= g; f->lock.x = ct.x + off.x; f->lock.z = ct.z + off.z; }
-            f->off.x = off.x; f->off.z = off.z; f->off.y += (off.y - f->off.y) * fm_ease(30 * dt); if (f->off.y < off.y) f->off.y = off.y;
+            f->off.x = off.x; f->off.z = off.z; f->off.y = off.y;
             if (standing) {                                 // settle: take a small step when a foot is left too far from its place
                 float ay = fm_abs(fm_wrap(f->yaw - m->yaw)), other = c->foot[!s].step_t; r = off.x * off.x + off.z * off.z;
                 if (other <= 0 && (r > 0.06f * 0.06f || ay > 0.42f) && (c->settle += dt) > 0.10f) { f->step_t = 0.001f; f->from = f->off; f->from_yaw = f->dyaw; f->planted = 0; c->settle = 0; }
             }
         } else {
-            f->planted = 0;
-            float g = level_ground(c->l, a0.x + f->off.x + fwd.x * 0.08f, a0.z + f->off.z + fwd.z * 0.08f, m->pos.y, 0.42f) - m->pos.y;
+            f->planted = 0; mode = f->step_t > 0;
+            float g = foot_ground(c, a0.x + f->off.x + fwd.x * 0.08f, a0.z + f->off.z + fwd.z * 0.08f) - m->pos.y;
             f->gy += (g - f->gy) * fm_ease(14 * dt);
             if (f->step_t > 0) {
                 f->step_t += dt * 3.0f; float t = fm_smooth(f->step_t), h = fm_clamp(f->step_t, 0, 1);
@@ -183,10 +195,14 @@ void chr_update(Chr *c, const ChrMove *m, float dt)
                 if (!standing) f->step_t = 0;
             } else { float e = fm_ease(9 * dt); f->off.x -= f->off.x * e; f->off.z -= f->off.z * e; f->off.y += (f->gy - f->off.y) * fm_ease(16 * dt); }
         }
-        ank[s] = v3add(a0, f->off); f->ank = ank[s];
+        // Swinging, landing, standing and stepping each find the foot's height their own way. Carry the difference over a change
+        // and fade it out: a leg that is nearly straight turns a jump of a centimetre into a jerk of the knee.
+        if (mode != f->mode) f->ease_y = fm_clamp(was_y - f->off.y, -0.30f, 0.30f);
+        f->mode = mode; f->ease_y -= f->ease_y * fm_ease((f->ease_y < 0 ? 24 : 18) * dt);
+        ank[s] = v3add(a0, f->off); ank[s].y += f->ease_y; f->ank = ank[s];
         f->lock_z_rel = (ank[s].x - m->pos.x) * fwd.x + (ank[s].z - m->pos.z) * fwd.z;
         // how far must the hips come down for this leg to reach?
-        Vec3 h = c->wp[b[0]]; float dx = ank[s].x - h.x, dz = ank[s].z - h.z, L = (CHR_LEG0 + CHR_LEG1) * 0.997f, v = L * L - dx * dx - dz * dz;
+        Vec3 h = c->wp[b[0]]; float dx = ank[s].x - h.x, dz = ank[s].z - h.z, L = (CHR_LEG0 + CHR_LEG1) * 0.992f, v = L * L - dx * dx - dz * dz;
         need = fm_max(need, h.y - (ank[s].y + (v > 0.09f ? fm_sqrt(v) : 0.3f)));
     }
     need = fm_min(need, 0.30f); c->drop += (need - c->drop) * fm_ease((need > c->drop ? 40 : 9) * dt); if (c->drop < need - 0.03f) c->drop = need - 0.03f;

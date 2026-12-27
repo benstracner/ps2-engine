@@ -44,7 +44,7 @@ make -C engine pack       # after a level change: level contract files -> level.
 ./run.sh                  # play it in PCSX2
 tools/pcsx2/ps2test.sh engine/build/lakehouse.elf /tmp/out 50 tour shots   # speed and pictures of the standard views
 tools/pcsx2/ps2test.sh engine/build/lakehouse.elf /tmp/out2 60 walk        # scripted walk, worst frame
-engine/tools/chr/run_tests.sh /tmp/chr                                     # controls, foot sliding, camera checks (20 s)
+engine/tools/chr/run_tests.sh /tmp/chr                                     # controls, feet, knees, camera checks (20 s)
 make -C interior          # an old demo: build/interior.elf
 make -C interior bake     # regenerate data/ (path tracing; both demos together took under 10 min on 2 cores)
 make -C interior host     # PC renderer: ./build/host --cam x y z yaw pitch out.ppm (run from the demo folder)

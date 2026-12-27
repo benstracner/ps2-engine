@@ -212,6 +212,10 @@ for i, p in enumerate(S['portals']):
     # (chart runs along the portal's own u)
     quad(g - n_ * 0.02, u, v, uv, (128, 128, 128, 128), material('window_card', T_CARD, [], 'out', ['main'], ORD['solid'], 'card', lod=(*ROOM_C, FAR_IN, 'far')), n_, ROOM_C)
     quad(g - n_ * 0.02, u, v, uv, (128, 128, 128, 128), material('window_card', T_CARD, [], 'out', ['lake_mirror'], ORD['solid'], 'card'), n_)
+    # what the varnished floor mirrors in the opening: the outdoors is not drawn in that pass, so a plain gradient from the
+    # far shore up to the porch roof or the sky stands in (without it the lake pass's bright sky shows through)
+    lo, hi = (92, 78, 56, 128), ((44, 32, 25, 128) if p['name'] in ('door', 'win_porch') else (150, 120, 100, 128))
+    quad(g + n_ * 0.04, u, v, UV4, np.array([lo, lo, hi, hi]), material('mirror_card', TID['white'], [], 'in', ['floor_mirror'], ORD['solid'], 'card'), -n_)
     if not door:            # glass: a faint reflection of the evening sky, seen from outside only
         eye = o + u / 2 + n_ * 14 + np.array([0, -0.4, 0]); cols = []
         for q in (g, g + u, g + u + v, g + v):

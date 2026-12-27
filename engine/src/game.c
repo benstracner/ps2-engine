@@ -23,6 +23,7 @@ struct Game {
     float cyaw, cpitch, vyaw, vpitch, dist, want, hold, idle_look, shoulder, lift, ayaw, apitch, byaw, sref, sang; int alt, lost;
     Vec3 pivot, last, ideal, piv, anchor;            // lagged look-at point; player, camera goal, look-at point and anchor of the last frame
     Vec3 trail[8]; int ntrail;        // points that lead the camera back to the player once something is in between
+    float moved;                      // speed over the ground: less than speed while pushing against something. Drives the legs
 };
 static Game G;
 
@@ -176,7 +177,7 @@ static void move(Game *g, const Input *in, float dt)
     float a = fm_clamp((target - g->speed) * 9.0f, -12.0f, 7.5f), v0 = g->speed;
     g->speed += a * dt; if (g->speed < 0.02f && target == 0) g->speed = 0;
 
-    Vec3 p0 = g->pos;
+    Vec3 p0 = g->pos; float moved = 0;
     if (g->speed > 0) {
         float s = fm_sin(g->yaw), c = fm_cos(g->yaw), d = g->speed * dt;
         // too steep ahead (banks, cliffs): do not climb. Ramps for steps stay well under this.
@@ -185,8 +186,10 @@ static void move(Game *g, const Input *in, float dt)
         g->pos.x += s * d; g->pos.z += c * d;
         level_collide(l, &g->pos, P_RADIUS, P_HEIGHT);
         float mvx = g->pos.x - p0.x, mvz = g->pos.z - p0.z, real = fm_sqrt(mvx * mvx + mvz * mvz) / dt;
-        if (real < g->speed) g->speed += (fm_max(real, 0.0f) - g->speed) * fm_ease(12 * dt);          // walking into a wall stops the legs
+        if (real < g->speed) g->speed += (fm_max(real, 0.0f) - g->speed) * fm_ease(12 * dt);          // walking into a wall slows down
+        moved = fm_min(real, g->speed);
     }
+    g->moved += (moved - g->moved) * fm_ease(25 * dt); if (g->speed == 0) g->moved = 0;
     g->accel += ((g->speed - v0) / dt - g->accel) * fm_ease(14 * dt);
 
     float gy = level_ground(l, g->pos.x, g->pos.z, g->pos.y, STEP_UP), run = fm_max(g->speed * dt, 0.004f);
@@ -200,7 +203,7 @@ static void move(Game *g, const Input *in, float dt)
     g->step_off = fm_clamp(g->step_off, -0.45f, 0.45f); g->step_off -= g->step_off * fm_ease(11 * dt);
 }
 
-static ChrMove chr_move(const Game *g) { return (ChrMove){ vis_pos(g), g->yaw, g->speed, g->turn, g->accel }; }
+static ChrMove chr_move(const Game *g) { return (ChrMove){ vis_pos(g), g->yaw, g->moved, g->turn, g->accel }; }
 
 void game_place(Game *g, Vec3 pos, float yaw)
 {

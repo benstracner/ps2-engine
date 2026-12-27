@@ -47,6 +47,8 @@ typedef struct {                                         // one foot's planting 
     Vec3 lock, off, ank, from;                           // locked world contact; offset from the clip; corrected ankle; step start
     float yaw, dyaw, from_yaw;                           // heading while planted, and its difference from the body
     float slope, slope_to, gy, step_t, lock_z_rel;       // ground slope and height, idle step 0..1, place ahead of the hips
+    float ease_y;                                        // height left over from the last change of state, fades out
+    int mode;                                            // 0 swing, 1 settling step, 2 on the heel, 4 on the ball
     int planted, ref;                                    // contact kind in the clip (0 swing, 1 heel, 2 flat, 3 ball); 1 heel, 3 ball
 } Foot;
 
