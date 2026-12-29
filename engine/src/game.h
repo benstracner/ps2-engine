@@ -4,7 +4,7 @@
 #include "level_api.h"
 
 // sticks in -1..1: lx right+, ly forward+, rx look right+, ry look up+
-typedef struct { float lx, ly, rx, ry; int run, lock; } Input;       // run = Circle held; lock = R3, only in the frame it is pressed
+typedef struct { float lx, ly, rx, ry; int run, lock; } Input;       // run = Circle held (a tap is a dodge); lock = R3, only in the frame it is pressed
 
 typedef struct { Vec3 pos; float yaw, pitch; } Camera;
 
@@ -29,5 +29,8 @@ typedef struct { const char *name; } GameTex;
 int   game_textures(const GameTex **out);
 
 void  game_place(Game *g, Vec3 pos, float yaw);                    // teleport: feet at pos, camera settled behind
+int   game_safe(const Game *g);                                    // in the part of a roll where nothing can hit
+float game_stamina(const Game *g, float *lost, float *show, int *tired);      // 0..1; lost: part just used, shrinking; show: how visible the bar is
+void  game_rest(Game *g);                                          // stamina full again
 int   game_target(const Game *g, Vec3 *at);                        // locked on? then the point to mark
 Vec3  game_player(const Game *g, float *yaw, float *speed);        // feet position; yaw and speed may be NULL

@@ -15,11 +15,11 @@ Owner's setup: MacBook Air M1 with PCSX2. No real PS2 yet (may get one), so stay
 - No cel shading. No time of day: sunlight is static and baked.
 - Pushing the right stick right must turn the view right. In this code that is `yaw -= in->rx` (it was reversed once).
 - Left stick moves, right stick looks, Circle held is run, R3 locks on (a flick of the right stick switches target), Select toggles
-  the FPS counter. Circle tapped is to be the dodge. R1, R2, L1, L2 stay free for attack and block.
-- **Combat plan, part 1** (approved 2026-12-29): lock-on (done), then dodge roll and step back, then stamina. Running drains stamina
+  the FPS counter. Circle tapped (let go within 0.2 s) rolls the way the stick points, or steps back when standing still. R1, R2, L1, L2 stay free for attack and block.
+- **Combat plan, part 1** (approved 2026-12-29): lock-on, dodge roll and step back, stamina: all built 2026-12-29. Running drains stamina
   **everywhere**, as in Demon's Souls, not only while locked on. Numbers: 100 points; roll 25, step back 15, run 10 per second; full
   again in 2.5 s after a 0.5 s pause; at zero no running or rolling until 20 are back; a roll is 3 m in 0.65 s, safe for its first half.
-  Stop for the owner to play after lock-on and after stamina. Attacks and enemies get their own plan.
+  The owner liked lock-on; dodge and stamina wait for their verdict. Attacks and enemies get their own plan.
 - Textures come from Poly Haven (CC0). Pulling free-use images from the web is fine with the owner. The GitHub repo is
   public, so use only CC0 or similarly free sources and record where each file came from.
 - **Frame rate: a stable 30 FPS or better, everywhere.** This is a hard floor, not an average (decided 2026-12-26).
@@ -29,7 +29,7 @@ Owner's setup: MacBook Air M1 with PCSX2. No real PS2 yet (may get one), so stay
 | Path | What it is |
 |---|---|
 | `engine/` | The engine: VU1 microcode, renderer, packer, player and camera. Design and contracts: `docs/ENGINE.md` |
-| `engine/src/tune.h` | Every number that sets the feel of the game (lock-on so far) |
+| `engine/src/tune.h` | Every number that sets the feel of the game (lock-on, dodge, stamina) |
 | `levels/lakehouse/` | The first level: the study as a cabin on the lakeshore (tools, bake, packed `data/level.bin`) |
 | `tools/pcsx2/ps2test.sh` | Boots an ELF in a private PCSX2 profile, prints timings, saves screenshots (about 6 s) |
 | `interior/`, `lake/` | Frozen references: two self-contained demos, each with its own diverged copy of the renderer (see each README) |
@@ -50,7 +50,7 @@ make -C engine pack       # after a level change: level contract files -> level.
 ./run.sh                  # play it in PCSX2
 tools/pcsx2/ps2test.sh engine/build/lakehouse.elf /tmp/out 50 tour shots   # speed and pictures of the standard views
 tools/pcsx2/ps2test.sh engine/build/lakehouse.elf /tmp/out2 60 walk        # scripted walk, worst frame
-engine/tools/chr/run_tests.sh /tmp/chr                                     # controls, feet, knees, camera, lock-on checks (20 s)
+engine/tools/chr/run_tests.sh /tmp/chr                                     # controls, feet, knees, camera, lock-on, dodge, stamina checks (20 s)
 make -C interior          # an old demo: build/interior.elf
 make -C interior bake     # regenerate data/ (path tracing; both demos together took under 10 min on 2 cores)
 make -C interior host     # PC renderer: ./build/host --cam x y z yaw pitch out.ppm (run from the demo folder)
@@ -89,7 +89,7 @@ The old demos do all geometry work on the EE core. The engine does it on VU1 and
 ## Roadmap (suggested; confirm changes of direction with the owner)
 1. **One engine, one map, a character:** done 2026-12-26 (VU1 renderer, `lakehouse`, neutral stand-in with probe lighting).
 2. **Speed margin** for real hardware: fewer textures per view indoors, mips by distance, group culling on VU0.
-3. **Souls-like basics:** lock-on done 2026-12-29; dodge and stamina, attack animations with blending, hit detection, one enemy,
+3. **Souls-like basics:** lock-on, dodge and stamina done 2026-12-29; attack animations with blending, hit detection, one enemy,
    collision with stairs and slopes, sound.
 4. **Content pipeline:** Blender export, loading levels from disc.
 

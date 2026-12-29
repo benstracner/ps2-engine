@@ -14,6 +14,7 @@ static void leg(Game *g, const char *name, Input in, int frames)
     sum_u = sum_m = max_u = max_m = 0; n = 0; const DynMesh *m = 0; int k = 0;
     for (int i = 0; i < frames; i++) {
         FlushCache(0);                                       // the rest of a frame leaves none of our data in the cache
+        if (name[0] == 'd' && name[2] == 'd') { in.run = i % 24 < 3; game_rest(g); }      // "dodge"
         u32 a = cycles(); game_update(g, &in, 1 / 30.0f); u32 b = cycles(); k = game_meshes(g, &m); u32 c = cycles();
         float u = US(b - a), v = US(c - b); sum_u += u; sum_m += v; n++; if (u > max_u) max_u = u;
         if (v > max_m) max_m = v;
@@ -28,6 +29,7 @@ int main(void)
     leg(g, "idle_sun", (Input){ 0, 0, 0, 0, 0 }, 60);
     leg(g, "walk_sun", (Input){ 0, 1, 0, 0, 0 }, 90);
     leg(g, "run_turn_sun", (Input){ 0.7f, 0.7f, 0.3f, 0, 1 }, 120);
+    leg(g, "dodge_sun", (Input){ 0.5f, 0.6f, 0, 0, 0 }, 120);
     game_place(g, v3(0, 0, -5), 3.0f);
     leg(g, "idle_room", (Input){ 0, 0, 0.5f, 0, 0 }, 60);
     leg(g, "walk_room", (Input){ 0.5f, 1, 0.5f, 0, 0 }, 90);

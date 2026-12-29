@@ -205,6 +205,16 @@ static void number(Renderer *r, float x, float y, float s, u32 value, int digits
     }
 }
 
+void hud_stamina(Renderer *r, float v, float lost, float show, int tired)
+{
+    if (show < 0.02f) return;
+    State st; memset(&st, 0, sizeof(st)); st.tex = -1; st.prog = VU_ENTRY_STD; st.amode = AM_VERTEX; rdr_state(r, &st);
+    const float x0 = 220, w = 200, y0 = 406, y1 = 411; const u32 a = (u32)(show * 116) << 24, b = (u32)(show * 70) << 24;
+    rect(r, x0 - 2, y0 - 2, x0 + w + 2, y1 + 2, 0x00080A0Cu | b);
+    if (lost > v) rect(r, x0 + w * v, y0, x0 + w * lost, y1, 0x0060A8C8u | b);
+    if (v > 0.002f) { const u32 hi = (tired ? 0x003848B0u : 0x0070B878u) | a, lo = (tired ? 0x00202C78u : 0x00407848u) | a, c[4] = { hi, hi, lo, lo }; rdr_screen_quad(r, x0, y0, x0 + w * v, y1, c, 0); }
+}
+
 void hud_draw(Renderer *r, u32 fps10, u32 tris_k)
 {
     State st; memset(&st, 0, sizeof(st)); st.tex = -1; st.prog = VU_ENTRY_STD; rdr_state(r, &st);

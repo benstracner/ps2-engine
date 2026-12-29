@@ -96,7 +96,7 @@ static void shot(Game *g, Camera c, int w, int h, float fov, int col, int row)
 static void game_shot(Game *g, int w, int h, int col, int row)
 { view_begin(w, h, *game_camera(g), 0.96f); draw_level(); const DynMesh *m; int n = game_meshes(g, &m); draw_meshes(m, n); cell(col, row); }
 static Game *fresh(Vec3 p, float yaw) { Game *g = game_create(stub_level()); game_place(g, p, yaw); return g; }
-static void run(Game *g, Input in, float t) { for (float s = 0; s < t - 1e-4f; s += 1 / 60.0f) game_update(g, &in, 1 / 60.0f); }
+static void run(Game *g, Input in, float t) { for (float s = 0; s < t - 1e-4f; s += 1 / 60.0f) { game_rest(g); game_update(g, &in, 1 / 60.0f); } }       // never out of breath
 
 static void motion(const char *name, Input in, float period, float side_yaw)
 {
@@ -126,9 +126,20 @@ static void strafes(void)
     sheet_begin(4, 1, 300, 420); for (int i = 0; i < 4; i++) { Vec3 at = v3(0, 0.95f, 6); Camera c = look(at, i * 1.5708f + 0.5f, -0.1f, 4.6f); view_begin(300, 420, c, 0.50f); draw_level(); DynMesh m[2]; const int n = dummy_meshes(&c, 2, m); draw_meshes(m, n); cell(i, 0); } sheet_end("dummy");
     stub_nprop = 0;
 }
+// The dodges, side on and from behind, one picture per 16th.
+static void tap(Game *g, Input in) { in.run = 1; run(g, in, 0.1f); in.run = 0; game_update(g, &in, 1 / 60.0f); }
+static void dodges(void)
+{
+    sheet_begin(8, 6, 200, 240);
+    for (int k = 0; k < 3; k++) {
+        const Input in = { 0, k < 2, 0, 0, 0 }; const float T = k < 2 ? 0.80f : 0.57f; Game *g = fresh(v3(0, 0, -1), 0); run(g, in, k == 0 ? 1.0f : 0.3f); tap(g, in);
+        for (int i = 0; i < 16; i++) { const Vec3 p = game_player(g, 0, 0); shot(g, look(v3(p.x, 0.75f, p.z), k == 1 ? 2.5f : 1.5708f, -0.08f, 4.2f), 200, 240, 0.42f, i % 8, k * 2 + i / 8); run(g, k == 1 ? (Input){ 0 } : in, T / 16); }
+    }
+    sheet_end("dodge");
+}
 static void sheets(void)
 {
-    strafes();
+    strafes(); dodges();
     Input none = { 0 }, walk = { 0, 1, 0, 0, 0 }, go = { 0, 1, 0, 0, 1 }, slow = { 0, 0.35f, 0, 0, 0 }; Game *g = fresh(v3(0, 0, 8), 0); run(g, none, 1);
     sheet_begin(6, 2, 250, 420);
     for (int i = 0; i < 12; i++) { stub_indoor_light = i >= 6; run(g, none, 1.5f); shot(g, look(v3(0, 0.92f, 8), (i % 6) * 1.0472f + 0.35f, -0.08f, 4.2f), 250, 420, 0.50f, i % 6, i / 6); }

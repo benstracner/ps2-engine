@@ -83,6 +83,48 @@ static void locks(void)
     check("lets go when too far away", !game_target(g, &t) && r > LOCK_KEEP - 0.2f && r < LOCK_KEEP + 0.3f, "at %.1f m, limit %.0f", r, LOCK_KEEP);
 }
 
+// Dodging and stamina: how far, how safe, where it must stop, and what it costs.
+static float stam(Game *g, int *tired) { float a, b; return 100 * game_stamina(g, &a, &b, tired); }
+static int act_of(Game *g) { return ((struct GameView *)g)->chr.mv.clip; }
+static void press_for(Game *g, Input in, float secs, int fps) { in.run = 1; steps(g, in, secs, fps); in.run = 0; game_update(g, &in, 1.0f / fps); }
+static void dodges(void)
+{
+    static const Input none; int tired; float lo[2] = { 9, 9 }, hi[2] = { 0 }, tmin = 9, tmax = 0, safe0 = 9, safe1 = 0, off = 0, sink = 0; int bad = 0;
+    // on open ground: distance, time and safety, at three frame rates, in eight directions and out of every pace
+    for (int f = 0; f < 3; f++) for (int d = 0; d < 9; d++) for (int pace = 0; pace < 3; pace++) {
+        const int fps = f == 0 ? 25 : f == 1 ? 30 : 60, back = d == 8; const float dt = 1.0f / fps; Input in = { sinf(d * 0.7854f), cosf(d * 0.7854f) }; if (back) in = none;
+        Game *g = start(); game_place(g, v3(9, 1, -98), 1.4f); { Input go = in; go.run = pace == 2; if (pace) steps(g, go, 0.7f, fps); if (pace == 2) { go.run = 0; steps(g, go, 0.1f, fps); } } game_rest(g);
+        const Input pr = { in.lx, in.ly, 0, 0, 1 }; for (int i = 0; i < (int)(0.1f * fps + 0.5f); i++) game_update(g, &pr, dt); Vec3 a = game_player(g, 0, 0); const float yaw0 = game_camera(g)->yaw; float len = 0, safe = 0; int n = 0;
+        for (int i = 0; i < fps; i++) {
+            game_update(g, &in, dt); if (act_of(g)) { if (act_of(g) != (back ? CLIP_STEP_BACK : CLIP_ROLL)) bad++; len = gap(game_player(g, 0, 0), a); n++; safe += game_safe(g) ? dt : 0; } else if (n) break; else a = game_player(g, 0, 0);
+            const DynMesh *m; const int nm = game_meshes(g, &m); if (act_of(g)) for (int k = 0; k < nm; k++) if (m[k].tex == 0 || m[k].tex == 1) for (int j = 0; j < m[k].nverts; j++) { const DynVert *v = &m[k].verts[j]; sink = fminf(sink, v->y - level_ground(&L, v->x, v->z, v->y, 0.42f)); }
+        }
+        const Vec3 b = game_player(g, 0, 0); const float cy = cosf(yaw0), sy = sinf(yaw0), dx = -cy * in.lx + sy * in.ly, dz = sy * in.lx + cy * in.ly; if (!back) off = fmaxf(off, 1 - ((b.x - a.x) * dx + (b.z - a.z) * dz) / (gap(a, b) + 1e-6f));
+        if (!n) { bad++; continue; }
+        lo[back] = fminf(lo[back], len); hi[back] = fmaxf(hi[back], len); if (!back) { tmin = fminf(tmin, n * dt); tmax = fmaxf(tmax, n * dt); safe0 = fminf(safe0, safe); safe1 = fmaxf(safe1, safe); } else if (safe > 0) bad++;
+    }
+    check("a tap rolls, or steps back standing", bad == 0, "%.0f wrong", bad, 0); check("a roll is as long at any frame rate", lo[0] > ROLL_DIST - 0.1f && hi[0] < ROLL_DIST + 0.1f, "%.2f .. %.2f m", lo[0], hi[0]); check("  so is a step back", lo[1] > BACK_DIST - 0.1f && hi[1] < BACK_DIST + 0.1f, "%.2f .. %.2f m", lo[1], hi[1]);
+    check("  goes where the stick points", off < 0.02f, "off by %.3f", off, 0); check("  takes its time", tmin > ROLL_TIME - 0.045f && tmax < ROLL_TIME + 0.045f, "%.2f .. %.2f s", tmin, tmax); check("  safe for its first half", safe0 > ROLL_SAFE - 0.045f && safe1 < ROLL_SAFE + 0.045f, "%.2f .. %.2f s", safe0, safe1);
+    check("rolling body stays above ground", sink > -0.06f, "lowest %.1f cm", sink * 100, 0);
+    // from anywhere to anywhere: never into something, over an edge or into deep water
+    static const float R[5][5] = { { 0.9f, -110.0f, 7.1f, -106.7f, 2.4f }, { 0.6f, -104.6f, 6.0f, -103.8f, 2.4f }, { -12.6f, -97.0f, -11.4f, -66.0f, 0.8f }, { -20, -118, 14, -96, -1 }, { -30, -98, 30, -92, -1 } }; int n = 0, in_ = 0, fell = 0, wet = 0, jet = 0; srand(11);
+    for (int i = 0; i < 3000; i++) {
+        const float *q = R[i % 5]; Vec3 p = v3(q[0] + rnd() * (q[2] - q[0]), 0, q[1] + rnd() * (q[3] - q[1])); p.y = q[4] < 0 ? level_height(&L, p.x, p.z) + 0.1f : q[4]; Vec3 c = p; c.y = level_ground(&L, p.x, p.z, p.y, 0.42f); const Vec3 c0 = c; level_collide(&L, &c, 0.3f, 1.8f); if (gap(c, c0) > 1e-3f || inside(v3(c.x, c.y + 1, c.z), 0.3f) || c.y < L.h->min_ground) continue;
+        Game *g = start(); game_place(g, c, rnd() * 6.283f); const float a = rnd() * 6.283f; const Input go = { sinf(a), cosf(a) }; const int fps = i & 1 ? 30 : 60; press_for(g, go, 0.1f, fps); const int on_jetty = i % 5 == 2; n++; float y = game_player(g, 0, 0).y;
+        for (int k = 0; k < 0.8f * fps && act_of(g); k++) { game_update(g, &none, 1.0f / fps); const Vec3 e = game_player(g, 0, 0); if (inside(v3(e.x, e.y + 1, e.z), 0)) in_++; if (y - e.y > 0.45f) fell++; if (e.y < L.h->min_ground - 0.05f) wet++; if (on_jetty && e.y < 0.4f && e.z > -94) jet++; y = e.y; }
+    }
+    check("no roll ends in a wall", in_ == 0 && n > 1500, "%.0f frames inside, %.0f rolls", in_, n); check("  nor over an edge", fell == 0, "%.0f", fell, 0); check("  nor off the jetty or in deep water", jet + wet == 0, "%.0f", jet + wet, 0);
+    // tap, hold, queue
+    Game *g = start(); const Input fwd = { 0, 1 }; game_place(g, v3(4, 1, -98), 1.4f); press_for(g, fwd, 0.4f, 60); int ok = !act_of(g); game_update(g, &fwd, 1 / 60.0f); ok &= !act_of(g); check("holding Circle runs, does not dodge", ok, "", 0, 0);
+    steps(g, none, 1, 60); game_rest(g); press_for(g, fwd, 0.1f, 60); steps(g, fwd, 0.45f, 60); ok = act_of(g) == CLIP_ROLL; press_for(g, fwd, 0.05f, 60); steps(g, fwd, 0.3f, 60); ok &= act_of(g) == CLIP_ROLL && fabsf(stam(g, &tired) - 50) < 0.5f; steps(g, fwd, 1, 60); ok &= !act_of(g); check("a tap near the end queues one more", ok, "stamina %.0f", stam(g, &tired), 0);
+    // stamina
+    game_place(g, v3(-4, 1, -98), 1.4f); const Input run = { 0, 1, 0, 0, 1 }; float t = 0, low = 100; while (t < 14 && !(stam(g, &tired), tired)) { game_update(g, &run, 1 / 60.0f); t += 1 / 60.0f; if (game_player(g, 0, 0).x > 25) { struct GameView *v = (struct GameView *)g; v->pos.x -= 28; v->pos.z = -98; } }
+    check("running empties it in ten seconds", t > 9.7f && t < 10.8f, "%.1f s", t, 0); float sp; steps(g, run, 0.8f, 60); game_player(g, 0, &sp); ok = sp < 2.0f && tired; press_for(g, fwd, 0.1f, 60); ok &= !act_of(g); check("out of breath: no running, no dodging", ok, "%.1f m/s", sp, 0);
+    game_place(g, v3(9, 1, -98), 1.4f); for (int i = 0; i < 40; i++) { press_for(g, i & 1 ? (Input){ 0, -1 } : fwd, 0.05f, 60); for (int k = 0; k < 40; k++) { game_update(g, &fwd, 1 / 60.0f); low = fminf(low, stam(g, &tired)); } } check("stamina never below zero", low >= 0 && low < 10, "lowest %.1f", low, 0);
+    float rest = 0; game_place(g, v3(9, 1, -98), 1.4f); for (int i = 0; i < 4; i++) { press_for(g, i & 1 ? (Input){ 0, -1 } : fwd, 0.05f, 60); steps(g, none, 0.62f, 60); } while (act_of(g)) game_update(g, &none, 1 / 60.0f); const float s0 = stam(g, &tired); while (rest < 9 && stam(g, &tired) < 99.99f) { game_update(g, &none, 1 / 60.0f); rest += 1 / 60.0f; }
+    check("then it fills again", s0 < 1 && fabsf(rest - (STAM_PAUSE + STAM_MAX / STAM_REFILL)) < 0.15f, "from %.0f in %.2f s", s0, rest);
+}
+
 // Knees must not jerk: how far a knee, seen from its hip, departs from steady motion within one frame (second difference), over
 // ways of moving, places and frame rates. Slopes, steps, walls and standing after a turn each used to break this.
 static void knees(void)
@@ -131,7 +173,7 @@ int main(int c, char **v)
     fclose(f);
     if (c > 2) { verbose = c > 3 ? atoi(v[3]) : 1; Walk w = walk(start(), &L, atoi(v[2]), 300, inside, pick, trunk); printf("%d jumps, worst %.2f, hidden %.1f%%, off %d, behind %d of %d\n", w.pops, w.jump, w.hid * 100, w.off, w.occl, w.frames); return 0; }
     static const int SEEDS[8] = { 5, 1, 2, 3, 77, 1234, 4242, 9001 }; walks(start, &L, SEEDS, 8, inside, pick, trunk, "in a trunk");
-    knees(); locks();
+    knees(); locks(); dodges();
     printf("      goals chosen from: room %d, door %d, porch %d, ramp %d, meadow %d, jetty %d\n", used[0], used[1], used[2], used[3], used[4], used[5]);
     printf(fails ? "%d CHECKS FAILED\n" : "ALL CHECKS PASSED\n", fails); return fails != 0;
 }

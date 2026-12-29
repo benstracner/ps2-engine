@@ -7,7 +7,7 @@ Graphics engine for a third-person action game on the PlayStation 2, in the spir
 3. `make -C engine`
 4. `./run.sh`
 
-Left stick moves, right stick looks around, hold Circle to run, press the right stick (R3) to lock on to a target, Select shows the FPS counter.
+Left stick moves, right stick looks around, hold Circle to run, tap Circle to roll (or to step back when standing still), press the right stick (R3) to lock on to a target, Select shows the FPS counter.
 
 The first level, `levels/lakehouse/`, joins the two original demos: the study from `interior/` is a cabin on the shore of
 `lake/`. The demos still build on their own (`make -C lake && ./run.sh lake`) and serve as references.

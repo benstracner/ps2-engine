@@ -14,6 +14,11 @@ static inline Vec3 q_rot(Quat q, Vec3 v)
 }
 static inline Quat q_norm(Quat q)
 { float s = 1.0f / fm_sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w); return (Quat){ q.x * s, q.y * s, q.z * s, q.w * s }; }
+static inline Quat q_mix(Quat a, Quat b, float t)            // from a to b, the short way
+{
+    const float u = 1 - t, v = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 ? -t : t;
+    return q_norm((Quat){ a.x * u + b.x * v, a.y * u + b.y * v, a.z * u + b.z * v, a.w * u + b.w * v });
+}
 static inline Quat q_small(float x, float y, float z) { return q_norm((Quat){ x * 0.5f, y * 0.5f, z * 0.5f, 1 }); }      // small rotation vector
 static inline Quat q_yaw(float a) { return (Quat){ 0, fm_sin(a * 0.5f), 0, fm_cos(a * 0.5f) }; }
 static inline Vec3 v3norm(Vec3 a) { return v3scale(a, 1.0f / fm_sqrt(v3dot(a, a) + 1e-12f)); }
@@ -101,6 +106,10 @@ static void skin_matrices(Chr *c)
     for (int i = 0; i < CHR_NMATS; i++) {
         Quat q; Vec3 p, j;
         if (i < CHR_NBONES) { q = c->wq[i]; p = c->wp[i]; j = joint(i); }
+        else if (i == CHR_NMATS - 1) {                     // the hem hangs from the pelvis; in a roll it lies over the thighs
+            q = c->wq[B_PELVIS]; p = c->wp[B_PELVIS]; j = joint(B_PELVIS);
+            if (c->ik < 0.999f) q = q_mix(q, q_mix(c->wq[B_THIGHL], c->wq[B_THIGHR], 0.5f), 0.65f * (1 - c->ik));
+        }
         else {                                             // knees and elbows: half way between the two bones
             int a = CHR_HALF[i - CHR_NBONES][0], b = CHR_HALF[i - CHR_NBONES][1]; Quat u = c->wq[a], v = c->wq[b];
             float s = u.x * v.x + u.y * v.y + u.z * v.z + u.w * v.w < 0 ? -1 : 1;
@@ -122,15 +131,15 @@ static void skin_matrices(Chr *c)
 static float directions(Chr *c, float dir, float dt)
 {
 #define DW(x) t[(x) - CHR_NGAIT]
-    float t[CHR_NCLIPS - CHR_NGAIT] = { 0 }, sum = 0, a = fm_abs(dir) * (4 / PI_F); const int l = dir > 0;       // a: 0 ahead, 2 to the side, 4 back
+    float t[CHR_NLOCO - CHR_NGAIT] = { 0 }, sum = 0, a = fm_abs(dir) * (4 / PI_F); const int l = dir > 0;       // a: 0 ahead, 2 to the side, 4 back
     c->back = c->back ? a > 1.55f : a > 2.45f;
     if (c->back) {
         if (a > 3) { DW(CLIP_BACK) = fm_min(a - 3, 1); DW(l ? CLIP_BACK_L : CLIP_BACK_R) = fm_max(4 - a, 0); }
         else { const float s = fm_min(3 - a, 1); DW(l ? CLIP_BSIDE_L : CLIP_BSIDE_R) = s; DW(l ? CLIP_BACK_L : CLIP_BACK_R) = 1 - s; }
     } else if (a > 1) { const float s = fm_min(a - 1, 1); DW(l ? CLIP_SIDE_L : CLIP_SIDE_R) = s; DW(l ? CLIP_FWD_L : CLIP_FWD_R) = 1 - s; }
     else DW(l ? CLIP_FWD_L : CLIP_FWD_R) = a;
-    const float e = c->spd < 0.08f ? 1 : fm_ease(9 * dt);
-    for (int i = 0; i < CHR_NCLIPS - CHR_NGAIT; i++) { c->dw[i] += (t[i] - c->dw[i]) * e; if (c->dw[i] < 0.004f) c->dw[i] = 0; sum += c->dw[i]; }
+    const float e = c->spd < 0.08f || c->clip ? 1 : fm_ease(9 * dt);
+    for (int i = 0; i < CHR_NLOCO - CHR_NGAIT; i++) { c->dw[i] += (t[i] - c->dw[i]) * e; if (c->dw[i] < 0.004f) c->dw[i] = 0; sum += c->dw[i]; }
     return fm_min(sum, 1);
 #undef DW
 }
@@ -138,6 +147,16 @@ static float directions(Chr *c, float dir, float dt)
 void chr_update(Chr *c, const ChrMove *m, float dt)
 {
     c->mv = *m;
+    // ---- an action begins, changes or ends: fade over from whatever the pose was
+    const int acting = m->clip != 0;
+    if (m->clip != c->clip || m->clip_t < c->clip_t) {
+        memcpy(c->from, c->last, sizeof(c->from)); c->from_pel = c->last_pel; c->mix = 0;
+        if (!acting) { c->phase = 0.05f; c->spd = m->speed; }                    // actions end with the left foot in front
+        for (int s = 0; s < 2; s++) { c->foot[s].planted = 0; c->foot[s].step_t = 0; }
+    }
+    c->clip = m->clip; c->clip_t = m->clip_t; c->mix = fm_min(c->mix + dt * (acting ? 14 : 6), 1);
+    const float mix = fm_smooth(c->mix); c->ik = acting ? fm_min(c->ik, 1 - mix) : fm_max(c->ik, mix);
+    if (acting) c->spd = m->speed;
     // ---- which two clips, and how far along
     c->spd += fm_max((m->speed - c->spd) * fm_ease(12 * dt), -12 * dt);          // no faster than the player brakes: a wall stops them at once
     if (m->speed == 0 && c->spd < 0.02f) c->spd = 0;
@@ -145,9 +164,9 @@ void chr_update(Chr *c, const ChrMove *m, float dt)
     const ChrClip *A = &CHR_CLIP[k], *B = &CHR_CLIP[k + 1];
     float w = fm_clamp((c->spd - A->speed) / (B->speed - A->speed), 0, 1), stride = k ? A->stride + (B->stride - A->stride) * w : B->stride * (0.5f + 0.5f * w);
     const float amp = k ? 1 : 0.5f + 0.5f * w, other = directions(c, m->dir, dt), ahead = 1 - other; int side = -1; float most = 0;
-    if (other > 0) { stride *= ahead; for (int i = 0; i < CHR_NCLIPS - CHR_NGAIT; i++) { stride += c->dw[i] * CHR_CLIP[CHR_NGAIT + i].stride * amp; if (c->dw[i] > most) { most = c->dw[i]; side = i; } } }
+    if (other > 0) { stride *= ahead; for (int i = 0; i < CHR_NLOCO - CHR_NGAIT; i++) { stride += c->dw[i] * CHR_CLIP[CHR_NGAIT + i].stride * amp; if (c->dw[i] > most) { most = c->dw[i]; side = i; } } }
     if (k == 0) w = fm_smooth(w * 1.6f);                    // little shuffling between standing and walking
-    int standing = k == 0 && w < 0.5f && m->speed < 0.30f;
+    int standing = !acting && k == 0 && w < 0.5f && m->speed < 0.30f;
     if (standing && c->spd < 0.05f) c->phase = c->foot[0].lock_z_rel < c->foot[1].lock_z_rel ? 0.60f : 0.10f;     // next start: the rear foot steps first
     c->phase += m->speed * dt / stride; c->phase -= (int)c->phase;
     c->idle += dt; while (c->idle >= CHR_CLIP[CLIP_IDLE].time) c->idle -= CHR_CLIP[CLIP_IDLE].time;
@@ -155,13 +174,20 @@ void chr_update(Chr *c, const ChrMove *m, float dt)
     Quat q[CHR_NBONES]; Vec3 pel = v3(0, 0, 0); memset(q, 0, sizeof(q));
     float ta = k ? c->phase * A->frames : c->idle / A->time * A->frames, tb = c->phase * B->frames;
     const float wa = k ? (1 - w) * ahead : 1 - w, wb = w * ahead, wo = k ? 1 : w;
+    if (acting) { const ChrClip *X = &CHR_CLIP[m->clip]; add_clip(X, fm_clamp(m->clip_t, 0, 1) * (X->frames - 1.001f), 1, q, &pel); }
+    else {
     if (wa > 0.001f) add_clip(A, ta, wa, q, &pel);
     if (wb > 0.001f) add_clip(B, tb, wb, q, &pel);
-    if (other > 0) for (int i = 0; i < CHR_NCLIPS - CHR_NGAIT; i++) if (c->dw[i] * wo > 0.001f) add_clip(&CHR_CLIP[CHR_NGAIT + i], c->phase * CHR_CLIP[CHR_NGAIT + i].frames, c->dw[i] * wo, q, &pel);
+    if (other > 0) for (int i = 0; i < CHR_NLOCO - CHR_NGAIT; i++) if (c->dw[i] * wo > 0.001f) add_clip(&CHR_CLIP[CHR_NGAIT + i], c->phase * CHR_CLIP[CHR_NGAIT + i].frames, c->dw[i] * wo, q, &pel);
+    }
+    for (int i = 0; i < CHR_NBONES; i++) { q[i] = c->mix < 1 ? q_mix(c->from[i], q_norm(q[i]), mix) : q_norm(q[i]); c->last[i] = q[i]; }
+    if (c->mix < 1) pel = v3add(v3scale(c->from_pel, 1 - mix), v3scale(pel, mix));
+    c->last_pel = pel;
 
     // ---- springs: lean into turns, pitch with acceleration, chest and head lead the turn, with a little overshoot
     float ln = fm_clamp(m->turn * m->speed * 0.022f, -0.20f, 0.20f), pt = fm_clamp(m->accel * 0.020f, -0.13f, 0.15f), tw = fm_clamp(m->turn * 0.085f, -0.38f, 0.38f);
     spring(&c->lean, &c->lean_v, ln, 70, 0.65f, dt); spring(&c->pitch, &c->pitch_v, pt, 80, 0.55f, dt); spring(&c->twist, &c->twist_v, tw, 60, 0.7f, dt);
+    const float ln_ = c->lean, pt_ = c->pitch, tw_ = c->twist; c->lean *= c->ik; c->pitch *= c->ik; c->twist *= c->ik;       // not while rolling
     pel.x += c->lean * 0.55f; pel.y -= 0.35f * c->lean * c->lean; pel.z += c->pitch * 0.12f;
     q[B_PELVIS] = q_mul(q_small(c->pitch * 0.3f, 0, -c->lean), q[B_PELVIS]);
     q[B_SPINE1] = q_mul(q_small(c->pitch * 0.35f, c->twist * 0.25f, 0), q[B_SPINE1]);
@@ -170,7 +196,11 @@ void chr_update(Chr *c, const ChrMove *m, float dt)
     q[B_HEAD] = q_mul(q_small(-c->pitch * 0.45f, c->twist * 0.45f, c->lean * 0.3f), q[B_HEAD]);
 
     // ---- forward kinematics straight into world space
+    c->lean = ln_; c->pitch = pt_; c->twist = tw_;
     Quat root = q_yaw(m->yaw);
+    float lie = 0;                                          // without planted feet the whole body follows the slope
+    if (acting) { const float a = fm_sin(m->yaw) * 0.35f, b = fm_cos(m->yaw) * 0.35f; lie = fm_clamp((foot_ground(c, m->pos.x + a, m->pos.z + b) - foot_ground(c, m->pos.x - a, m->pos.z - b)) / 0.7f, -0.6f, 0.6f); }
+    c->tilt += (lie - c->tilt) * fm_ease(16 * dt); if (c->tilt * c->tilt * (1 - c->ik) > 1e-6f) root = q_mul(root, q_small(-c->tilt * (1 - c->ik), 0, 0));
     for (int i = 0; i < CHR_NBONES; i++) {
         int p = CHR_PARENT[i]; Quat l = q_norm(q[i]);
         if (p < 0) { c->wq[i] = q_mul(root, l); c->wp[i] = v3add(m->pos, q_rot(root, v3add(joint(i), pel))); }
@@ -186,7 +216,7 @@ void chr_update(Chr *c, const ChrMove *m, float dt)
         // the pose is a blend of two frames: the foot is let go as soon as the second one lifts it
         Foot *f = &c->foot[s]; int kind = standing ? 2 : D->contact[fr][s] && D->contact[fr + 1 < D->frames ? fr + 1 : 0][s] ? D->contact[fr][s] : 0; const u8 *b = LEG[s]; Vec3 a0 = c->wp[b[2]], fdir;
         const float was_y = f->off.y + f->ease_y; int mode;       // how the foot's height is found this time
-        if (f->step_t > 0) kind = 0;
+        if (f->step_t > 0 || acting) kind = 0;
         // heading and slope (f->yaw is only valid while planted)
         if (kind && f->planted) f->dyaw = fm_clamp(fm_wrap(f->yaw - m->yaw), -0.7f, 0.7f); else f->dyaw -= f->dyaw * fm_ease(12 * dt);
         if (!kind) f->slope_to = 0;
@@ -210,6 +240,7 @@ void chr_update(Chr *c, const ChrMove *m, float dt)
         } else {
             f->planted = 0; mode = f->step_t > 0;
             float g = foot_ground(c, a0.x + f->off.x + fwd.x * 0.08f, a0.z + f->off.z + fwd.z * 0.08f) - m->pos.y;
+            if (acting) g = 0;
             f->gy += (g - f->gy) * fm_ease(14 * dt);
             if (f->step_t > 0) {
                 f->step_t += dt * 3.0f; float t = fm_smooth(f->step_t), h = fm_clamp(f->step_t, 0, 1);
@@ -228,10 +259,24 @@ void chr_update(Chr *c, const ChrMove *m, float dt)
         Vec3 h = c->wp[b[0]]; float dx = ank[s].x - h.x, dz = ank[s].z - h.z, L = (CHR_LEG0 + CHR_LEG1) * 0.992f, v = L * L - dx * dx - dz * dz;
         need = fm_max(need, h.y - (ank[s].y + (v > 0.09f ? fm_sqrt(v) : 0.3f)));
     }
-    need = fm_min(need, 0.30f); c->drop += (need - c->drop) * fm_ease((need > c->drop ? 40 : 9) * dt); if (c->drop < need - 0.03f) c->drop = need - 0.03f;
+    need = fm_min(need, 0.30f) * c->ik; c->drop += (need - c->drop) * fm_ease((need > c->drop ? 40 : 9) * dt); if (c->drop < need - 0.03f) c->drop = need - 0.03f;
     if (c->drop > 1e-4f) for (int i = 0; i < CHR_NBONES; i++) c->wp[i].y -= c->drop;
     Vec3 pf = q_rot(c->wq[B_PELVIS], v3(0, 0, 1)); pf.y = 0;
-    solve_leg(c, 0, ank[0], fq[0], pf); solve_leg(c, 1, ank[1], fq[1], pf);
+    for (int s = 0; s < 2; s++) {
+        const u8 *b = LEG[s]; Quat k[4]; for (int i = 0; i < 4; i++) k[i] = c->wq[b[i]];
+        if (c->ik > 0.001f) solve_leg(c, s, ank[s], fq[s], pf);
+        if (c->ik < 0.999f) {                               // an action moves the legs itself
+            for (int i = 0; i < 4; i++) c->wq[b[i]] = q_mix(k[i], c->wq[b[i]], c->ik);
+            for (int i = 1; i < 4; i++) c->wp[b[i]] = v3add(c->wp[b[i - 1]], q_rot(c->wq[b[i - 1]], v3sub(joint(b[i]), joint(b[i - 1]))));
+        }
+    }
+    if (c->ik < 0.999f) {                                   // fading in and out of an action must not push a boot into the ground
+        float up = 0;
+        for (int s = 0; s < 2; s++) for (int i = 0; i < 2; i++) {
+            const int b = LEG[s][2 + i]; const Vec3 p = v3add(c->wp[b], q_rot(c->wq[b], i ? v3(0, -0.028f, 0.075f) : HEEL)); up = fm_max(up, foot_ground(c, p.x, p.z) - p.y);
+        }
+        up = fm_min(up, 0.2f) * fm_min((1 - c->ik) * 12, 1); if (up > 0) for (int i = 0; i < CHR_NBONES; i++) c->wp[i].y += up;
+    }
     skin_matrices(c);
 
     // ---- light at the chest, eased over time so that probe cells and doorways do not pop
@@ -410,6 +455,18 @@ static void blob(DynVert *v, Vec3 o, Vec3 fwd, float rx, float rz, float a, floa
 static float seg_u(Vec3 a, Vec3 b, float h, const Vec3 *r)      // lateral position of a limb at height h (clamped to its ends)
 { float t = fm_clamp((h - a.y) / (fm_abs(b.y - a.y) < 1e-3f ? 1e-3f : b.y - a.y), 0, 1); return (a.x + (b.x - a.x) * t) * r->x + (a.z + (b.z - a.z) * t) * r->z; }
 
+// Outline of any pose at height y, as seen along the sun: every limb that crosses this height, or comes near it, widens it.
+static int outline(const Chr *c, float y, const Vec3 *r, float *l0, float *r1)
+{
+    *l0 = 1e9f; *r1 = -1e9f;
+    for (int b = 0; b < CHR_NBONES; b++) {
+        const int p = CHR_PARENT[b]; if (p < 0 || b == B_FINGL || b == B_FINGR || b == B_CLAVL || b == B_CLAVR) continue;
+        const Vec3 *q = &c->wp[b], *o = &c->wp[p]; const float e = b == B_HEAD ? 0.11f : b <= B_NECK ? 0.15f : b >= B_THIGHL ? 0.075f : 0.05f, lo = fm_min(q->y, o->y) - e, hi = fm_max(q->y, o->y) + e;
+        if (y < lo || y > hi) continue;
+        const float u = seg_u(*q, *o, y, r); *l0 = fm_min(*l0, u - e); *r1 = fm_max(*r1, u + e);
+    }
+    return *r1 > *l0;
+}
 static int sun_shadow(Chr *c, float alpha)
 {
     // The low sun throws a very long shadow. Rows lie across it at growing distance; each asks which height of the body
@@ -426,7 +483,8 @@ static int sun_shadow(Chr *c, float alpha)
         float a = alpha * p->sun_vis * 0.62f * (1 - fm_smooth(s / 9.5f)) * (i == 0 ? 0 : 1) * (far < 9.4f && i == SHD_ROWS - 1 && far < 1.8f / tn ? 0.0f : 1);
         float ya = h + o.y;
         if (h > 1.84f || fm_abs(gl - gr) > 0.7f || fm_abs(gm - o.y) > 1.2f) a = 0;
-        if (ya < w[B_THIGHL].y - 0.10f) {                    // two legs
+        if (c->ik < 0.6f) { if (!outline(c, ya, &r, &l0, &r1)) { l0 = r1 = o.x * r.x + o.z * r.z; a = 0; } l1 = r0 = (l0 + r1) * 0.5f; }      // rolling
+        else if (ya < w[B_THIGHL].y - 0.10f) {                    // two legs
             float u[2], e[2];
             for (int k = 0; k < 2; k++) {
                 const u8 *b = LEG[k]; int low = ya < w[b[2]].y; u[k] = low ? w[b[2]].x * r.x + w[b[2]].z * r.z : ya < w[b[1]].y ? seg_u(w[b[2]], w[b[1]], ya, &r) : seg_u(w[b[1]], w[b[0]], ya, &r);
@@ -531,7 +589,8 @@ int chr_textures(const GameTex **out)
 
 void chr_init(Chr *c, const Level *l, const ChrMove *m)
 {
-    memset(c, 0, sizeof(*c)); c->l = l; c->mv = *m; c->phase = 0.6f; tables();
+    memset(c, 0, sizeof(*c)); c->l = l; c->mv = *m; c->phase = 0.6f; c->mix = c->ik = 1; tables();
+    for (int i = 0; i < CHR_NBONES; i++) c->last[i].w = 1;
     for (int s = 0; s < 2; s++) {
         Vec3 h = joint(LEG[s][0]), k = joint(LEG[s][1]), a = joint(LEG[s][2]);
         bind_thigh[s] = frame_of(v3sub(k, h), v3(1, 0, 0)); bind_shin[s] = frame_of(v3sub(a, k), v3(1, 0, 0));

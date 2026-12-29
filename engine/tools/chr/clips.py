@@ -2,7 +2,7 @@
 sampled into keyframes: local rotations per bone, pelvis offset, foot contacts. Gait phase 0 = left heel strike.
 A clip exported from Blender can replace any of these: same fields, bind rotations = identity (see skeleton.py)."""
 import numpy as np
-from scipy.interpolate import CubicSpline
+from scipy.interpolate import CubicSpline, PchipInterpolator
 from skeleton import *
 import mesh as ME
 
@@ -13,8 +13,9 @@ def ax(a, t):
 rx, ry, rz = (lambda t: ax((1, 0, 0), t)), (lambda t: ax((0, 1, 0), t)), (lambda t: ax((0, 0, 1), t))
 def quat(R):
     q = np.array([R[2, 1] - R[1, 2], R[0, 2] - R[2, 0], R[1, 0] - R[0, 1], 1 + np.trace(R)])
-    if q[3] < 1e-3:                                          # half turn: not used by these clips
-        raise ValueError('rotation too large')
+    if q[3] < 0.2:                                           # near a half turn: from the largest diagonal element
+        i = int(np.argmax(np.diag(R))); j, k = (i + 1) % 3, (i + 2) % 3; q = np.zeros(4)
+        q[i] = 1 + R[i, i] - R[j, j] - R[k, k]; q[j] = R[i, j] + R[j, i]; q[k] = R[i, k] + R[k, i]; q[3] = R[k, j] - R[j, k]
     return q / np.linalg.norm(q)
 def frame(d, h):                                             # orthonormal frame from a limb direction and a hinge axis
     d = d / np.linalg.norm(d); h = h - d * (h @ d); h = h / np.linalg.norm(h); return np.stack([d, h, np.cross(d, h)], 1)
@@ -190,10 +191,54 @@ def idle(info):
     info.append('idle   %.1f s loop, pelvis %+.3f m' % (T, base))
     return dict(name='idle', speed=0.0, stride=0.0, time=T, frames=[pose(i / n, base)[:3] for i in range(n)])
 
+# Actions play once, from 0 to 1. Key poses in degrees: turn = pelvis about its side axis (forwards > 0), curl = bend of the back, nod = neck and
+# head, hip and knee per leg (left, right), foot (toes up > 0), arm = swing forwards, elb = elbow, out = arm away from the body.
+# The height is not authored: the lowest point of the body always rests on the ground, unless `air` lifts it.
+ACTIONS = {
+    'roll': dict(time=0.65, keys=[
+        # t     turn curl nod  hipL hipR kneeL kneeR foot arm  elb out air
+        (0.00,   14,  10,   4,  48,  20,  50,  44,   4,   20,  40, 14, 0),
+        (0.10,   46,  34,  18, 100,  58, 100,  66,  -4,   84,  46, 14, 0),
+        (0.20,   92,  62,  60, 116,  92, 108,  84, -16,  102,  92, 18, 0),
+        (0.34,  168,  74,  70, 122, 112, 122, 112, -18,   72, 104, 18, 0),
+        (0.52,  262,  72,  60, 122, 116, 128, 122, -10,   58,  98, 18, 0),
+        (0.66,  334,  52,  32, 122, 108, 128, 118,   8,   56,  72, 16, 0),
+        (0.78,  374,  30,   6, 112,  80, 112,  92,   8,   50,  50, 16, 0),
+        (1.00,  376,  12,  -4,  52,  20,  56,  44,   4,   22,  38, 13, 0)]),
+    'step_back': dict(time=0.42, keys=[
+        (0.00,   10,  10,   2,  42,  34,  54,  50,   0,    8,  36, 14, 0),
+        (0.16,   16,  14,   0,  62,  44,  66,  44, -14,   22,  46, 20, 0.01),
+        (0.42,   12,  14,  -2,  56,  18,  58,  40, -18,   34,  54, 24, 0.075),
+        (0.68,   14,  16,  -2,  44,  16,  54,  46,   0,   26,  52, 22, 0.012),
+        (0.82,   18,  18,   0,  54,  34,  72,  66,   2,   16,  46, 18, 0),
+        (1.00,   10,  10,   0,  36,  18,  46,  40,   2,    8,  34, 13, 0)]),
+}
+BODY = [('head', (0, 0.10, 0.01), 0.115), ('neck', (0, 0.02, -0.01), 0.075), ('spine2', (0, 0.19, -0.03), 0.090), ('spine2', (0.10, 0.12, -0.03), 0.080), ('spine2', (-0.10, 0.12, -0.03), 0.080), ('spine2', (0, 0.02, -0.01), 0.090), ('spine1', (0, 0, -0.01), 0.085),
+        ('pelvis', (0.06, -0.02, -0.03), 0.105), ('pelvis', (-0.06, -0.02, -0.03), 0.105)] + [x for s in 'LR' for x in (('uarm' + s, (0, 0, 0), 0.070), ('farm' + s, (0, 0, 0), 0.050), ('hand' + s, (0, 0, 0), 0.040), ('fing' + s, (0, -0.03, 0), 0.030),
+        ('shin' + s, (0, 0, 0.01), 0.065), ('foot' + s, (0, -0.045, -0.02), 0.050), ('toe' + s, (0, 0.0, 0.04), 0.028))]
+def action(name, info):
+    v = ACTIONS[name]; K = np.array(v['keys'], float); f = PchipInterpolator(K[:, 0], K[:, 1:]); fr = []
+    for i in range(NF):
+        turn, curl, nod, hl, hr, kl, kr, ft, am, el, ou, air = f(i / (NF - 1)); turn, curl, nod, ft, am, el, ou = (x * D for x in (turn, curl, nod, ft, am, el, ou))
+        loc = {n: np.eye(3) for n in NAMES}; loc['pelvis'] = rx(turn); loc['spine1'] = rx(curl * 0.5); loc['spine2'] = rx(curl * 0.5); loc['neck'] = rx(nod * 0.55); loc['head'] = rx(nod * 0.45)
+        for sd, h, k, o in (('L', hl, kl, 1), ('R', hr, kr, -1)):
+            loc['thigh' + sd] = ry(o * 7 * D) @ rx(-h * D); loc['shin' + sd] = rx(k * D); loc['foot' + sd] = rx(-turn_flat(turn, h, k) - ft)
+            for n, R in arm(-am, ou, el, 24 * D, -10 * D, 4 * D, 40 * D).items(): loc[n[:-1] + sd] = R if sd == 'L' else mirror(R)
+        Rw, P = fk([loc[n] for n in NAMES], np.zeros(3)); low = min((P[B[b]] + Rw[B[b]] @ np.array(o))[1] - r for b, o, r in BODY)
+        mid = np.mean([P[B[b]][2] for b in ('pelvis', 'spine2', 'head', 'shinL', 'shinR', 'footL', 'footR')])      # stays over the player's place
+        fr.append([loc, low, mid, air])
+    low, mid = (np.array([x[j] for x in fr]) for j in (1, 2)); ker = np.array([1, 2, 1]) / 4
+    sm = lambda a: np.convolve(np.pad(a, 1, 'edge'), ker, 'valid'); low = np.minimum(sm(low), low + 0.01); mid = sm(sm(mid))
+    out = [(x[0], np.array([0, -low[i] + x[3], -mid[i]]), [0, 0]) for i, x in enumerate(fr)]; h = [o[1][1] + J[0][1] for o in out]
+    info.append('%-9s %.2f s, hips %.2f .. %.2f m above the ground, moves %+.2f .. %+.2f m about its place' % (name, v['time'], min(h), max(h), min(o[1][2] for o in out), max(o[1][2] for o in out)))
+    return dict(name=name, speed=0.0, stride=0.0, time=v['time'], frames=out)
+def turn_flat(turn, h, k):                                   # ankle angle that would lay the sole flat, as far as the ankle bends and while standing on it
+    a = (turn + np.pi) % (2 * np.pi) - np.pi - h * D + k * D; up = np.cos(turn); w = np.clip((up - 0.5) * 3, 0, 1); return np.clip(a, -45 * D, 38 * D) * w
+
 def build():
     info = []; out = [idle(info)]
     for k, v in GAITS.items(): v['name'] = k; out.append(gait(v, info))
-    out += [strafe(k, info) for k in STRAFES]
+    out += [strafe(k, info) for k in STRAFES] + [action(k, info) for k in ACTIONS]
     for c in out:                                             # to arrays, quaternions made continuous in time
         q = np.array([[quat(f[0][n]) for n in NAMES] for f in c['frames']])
         for i in range(1, len(q)): s = np.sign((q[i] * q[i - 1]).sum(-1)); q[i] *= np.where(s == 0, 1, s)[:, None]

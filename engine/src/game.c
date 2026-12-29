@@ -14,7 +14,7 @@
 #define PITCH_MIN  -1.05f             // looking down on the player
 #define PITCH_MAX   0.60f
 
-enum { ACT_MOVE, ACT_STRAFE };       // what the player is doing: walking freely, or around a target while facing it
+enum { ACT_MOVE, ACT_STRAFE, ACT_ROLL, ACT_BACK };       // what the player is doing: walking freely, or around a target while facing it, or a dodge
 
 struct Game {
     const Level *l;
@@ -29,6 +29,9 @@ struct Game {
     int act; float dir;               // dir: the way the player moves, relative to yaw. 0 unless strafing
     Target tg[MAX_TARGETS]; int ntg, lock, armed, was; float blind, at;       // lock: index of the target, -1 = none; armed: the stick may switch
                                       // was, at: target of the last step and the direction it was in
+    float act_t, act_way;             // dodge: time since it began, and the way it goes
+    float held, tap; int was_run;     // Circle: how long it is down; time a tap is remembered
+    float stam, rest, ghost, show; int tired;         // stamina; time since it was used; for the bar
     float moved;                      // speed over the ground: less than speed while pushing against something. Drives the legs
 };
 static Game G;
@@ -196,6 +199,28 @@ static void camera(Game *g, const Input *in, float dt, int cut)
     g->cam.yaw = fm_wrap(g->cyaw + g->ayaw); g->cam.pitch = g->cpitch + g->apitch;
 }
 
+// ------------------------------------------------------------------ dodge and stamina
+static int dodging(const Game *g) { return g->act >= ACT_ROLL; }
+static void use(Game *g, float n) { g->stam -= n; g->rest = 0; if (g->stam <= 0) { g->stam = 0; g->tired = 1; } }
+
+// Share of the way covered at t (0..1). Starts at a times the mean speed, swells and dies down: the same distance at any frame rate.
+static float way(float t, float a, float b) { const float c = 3 * (1 - a - b / 2); return t * (a + t * (b / 2 + t * c / 3)); }
+
+static void dodge_start(Game *g, float mag, float heading)
+{
+    const int roll = mag > 0.3f;
+    g->act = roll ? ACT_ROLL : ACT_BACK; g->act_t = 0; g->tap = 0; g->act_way = roll ? heading : g->yaw + PI_F; g->was = -1;
+    use(g, roll ? STAM_ROLL : STAM_BACK);
+}
+static void dodge_step(Game *g, float dt)                  // sets speed, facing and way for this step
+{
+    const int roll = g->act == ACT_ROLL; const float T = roll ? ROLL_TIME : BACK_TIME, dist = roll ? ROLL_DIST : BACK_DIST, a = roll ? 0.74f : 1.30f, b = roll ? 2.18f : 0.40f;
+    const float t0 = g->act_t / T; g->act_t += dt; const float t1 = fm_min(g->act_t / T, 1);
+    g->speed = dist * (way(t1, a, b) - way(t0, a, b)) / dt; g->rest = 0; g->turn = 0;
+    if (roll) g->yaw = fm_wrap(g->yaw + fm_wrap(g->act_way - g->yaw) * fm_ease(26 * dt));
+    g->dir = fm_wrap(g->act_way - g->yaw);
+}
+
 // ------------------------------------------------------------------ player
 static void move(Game *g, const Input *in, float dt)
 {
@@ -206,10 +231,14 @@ static void move(Game *g, const Input *in, float dt)
     g->sref += fm_wrap(g->ayaw - g->sref) * fm_ease(0.8f * dt);
     float view = g->cyaw + g->sref, target = 0, diff = 0, want_turn = 0, head = g->yaw + g->dir; const float v0 = g->speed;
     if (mag > 1) mag = 1;
-    g->act = g->lock >= 0 && !(in->run && mag > 0.3f) ? ACT_STRAFE : ACT_MOVE;
+    if (dodging(g) && g->act_t >= (g->act == ACT_ROLL ? ROLL_TIME : BACK_TIME) - 1e-4f) { if (g->act == ACT_ROLL) { g->dir = 0; g->yaw = fm_wrap(g->act_way); } g->act = ACT_MOVE; }
+    const int runs = in->run && mag > 0.3f && !g->tired && (g->lock < 0 || g->held > TAP_TIME);         // locked on, a tap must not turn the player away first
     const float at = g->lock >= 0 ? fm_atan2(g->tg[g->lock].pos.x - g->pos.x, g->tg[g->lock].pos.z - g->pos.z) : 0;
     if (g->lock >= 0) view += fm_clamp(fm_wrap(at - view), -0.8f, 0.8f);         // around the target, not around where the camera points just now
     float sy = fm_sin(view), cy = fm_cos(view);
+    if (!dodging(g) && g->tap > 0 && !g->tired && g->vy == 0) dodge_start(g, mag, fm_atan2(-cy * mx + sy * mz, sy * mx + cy * mz));
+    g->tap -= dt;
+    if (dodging(g)) dodge_step(g, dt); else g->act = g->lock >= 0 && !runs ? ACT_STRAFE : ACT_MOVE;
     if (g->act == ACT_STRAFE) {                          // face the target; the way of moving is free of the way of facing
         float tx = 0, tz = 0;
         if (mag > 0.06f) {
@@ -224,15 +253,16 @@ static void move(Game *g, const Input *in, float dt)
         g->speed = fm_sqrt(vx * vx + vz * vz); if (g->speed < 0.02f && target == 0) g->speed = 0;
         if (g->speed > 0.01f) head = fm_atan2(vx, vz);
         if (flat_dist(g->tg[g->lock].pos, g->pos) > 0.35f) { diff = fm_wrap(at - g->yaw); want_turn = fm_clamp(diff * 9.0f + swing / dt, -7.5f, 7.5f); }
-    } else if (mag > 0.06f) {
+    } else if (mag > 0.06f && g->act == ACT_MOVE) {
         float dx = -cy * mx + sy * mz, dz = sy * mx + cy * mz;          // right * mx + fwd * mz
         diff = fm_wrap(fm_atan2(dx, dz) - g->yaw);
-        target = in->run && mag > 0.3f ? RUN_SPEED * fm_max(mag, 0.7f) : WALK_SLOW + (WALK_SPEED - WALK_SLOW) * fm_smooth((mag - 0.06f) / 0.86f);
+        target = runs ? RUN_SPEED * fm_max(mag, 0.7f) : WALK_SLOW + (WALK_SPEED - WALK_SLOW) * fm_smooth((mag - 0.06f) / 0.86f);
         target *= 0.25f + 0.75f * fm_clamp(1.15f - fm_abs(diff) * 0.62f, 0, 1);      // slow down into sharp turns
         float maxt = g->speed > 2.5f ? 5.5f : 7.5f;
         want_turn = fm_clamp(diff * 9.0f, -maxt, maxt);
     }
     g->was = g->act == ACT_STRAFE ? g->lock : -1; g->at = at;
+    if (!dodging(g)) {
     g->turn += (want_turn - g->turn) * fm_ease(18 * dt);
     float dy = g->turn * dt; if (want_turn != 0 && g->act == ACT_MOVE && fm_abs(dy) > fm_abs(diff) && dy * diff > 0) dy = diff;
     if (g->act == ACT_MOVE) {
@@ -245,6 +275,10 @@ static void move(Game *g, const Input *in, float dt)
     } else g->dir = fm_wrap(head - g->yaw - dy);
     if (g->speed == 0) g->dir = 0;
     g->yaw = fm_wrap(g->yaw + dy);
+    }
+    if (runs && g->act == ACT_MOVE && g->speed > WALK_SPEED) use(g, STAM_RUN * dt);
+    else if ((g->rest += dt) > STAM_PAUSE) g->stam = fm_min(g->stam + STAM_REFILL * dt, STAM_MAX);
+    if (g->stam >= STAM_TIRED) g->tired = 0;
 
     Vec3 p0 = g->pos; float moved = 0;
     if (g->speed > 0) {
@@ -252,6 +286,7 @@ static void move(Game *g, const Input *in, float dt)
         // too steep ahead (banks, cliffs): do not climb. Ramps for steps stay well under this.
         float ahead = level_ground(l, p0.x + s * (d + 0.25f), p0.z + c * (d + 0.25f), p0.y, STEP_UP) - p0.y;
         if (ahead > 0.40f + d) d = 0;
+        if (dodging(g) && level_ground(l, p0.x + s * (d + 0.15f), p0.z + c * (d + 0.15f), p0.y, STEP_UP) < p0.y - 0.45f) d = 0;       // a dodge does not go over an edge
         g->pos.x += s * d; g->pos.z += c * d;
         for (int i = 0; i < g->ntg; i++) {               // targets are solid; the level has the last word
             const float ox = g->pos.x - g->tg[i].pos.x, oz = g->pos.z - g->tg[i].pos.z, r = fm_sqrt(ox * ox + oz * oz), min = g->tg[i].r + P_RADIUS;
@@ -276,13 +311,14 @@ static void move(Game *g, const Input *in, float dt)
     g->step_off = fm_clamp(g->step_off, -0.45f, 0.45f); g->step_off -= g->step_off * fm_ease(11 * dt);
 }
 
-static ChrMove chr_move(const Game *g) { return (ChrMove){ vis_pos(g), g->yaw, g->moved, g->turn, g->dir == 0 ? g->accel : g->accel * fm_cos(g->dir), g->dir }; }
+static ChrMove chr_move(const Game *g) { return (ChrMove){ vis_pos(g), g->yaw, g->moved, g->turn, g->dir == 0 ? g->accel : g->accel * fm_cos(g->dir), g->dir,
+    g->act == ACT_ROLL ? CLIP_ROLL : g->act == ACT_BACK ? CLIP_STEP_BACK : 0, dodging(g) ? g->act_t / (g->act == ACT_ROLL ? ROLL_TIME : BACK_TIME) : 0 }; }
 
 void game_place(Game *g, Vec3 pos, float yaw)
 {
     const Level *l = g->l;
     Target tg[MAX_TARGETS]; const int n = g->ntg; memcpy(tg, g->tg, sizeof(tg));
-    memset(g, 0, sizeof(*g)); g->l = l; memcpy(g->tg, tg, sizeof(tg)); g->ntg = n; g->lock = g->was = -1;
+    memset(g, 0, sizeof(*g)); g->l = l; memcpy(g->tg, tg, sizeof(tg)); g->ntg = n; g->lock = g->was = -1; g->stam = g->ghost = STAM_MAX;
     g->pos = pos; g->pos.y = level_ground(l, pos.x, pos.z, pos.y + 0.1f, STEP_UP); g->yaw = g->cyaw = yaw; g->cpitch = -0.20f;
     g->pivot = g->pos; g->idle_look = 10;
     g->dist = g->want = level_zone(l, v3(pos.x, g->pos.y + 1, pos.z)) == ZONE_IN ? CAM_IN : CAM_OUT;
@@ -297,12 +333,20 @@ void game_update(Game *g, const Input *in, float dt)
     if (dt <= 0) return;
     if (dt > 1 / 12.0f) dt = 1 / 12.0f;
     lock_on(g, in, dt);
+    if (in->run) g->held = g->was_run ? g->held + dt : dt;
+    else { if (g->was_run && g->held <= TAP_TIME + 1e-4f) g->tap = QUEUE_TIME; g->held = 0; }
+    g->was_run = in->run;
     int n = dt > 0.034f ? 2 : 1;                         // long frames: move in two steps so nothing is jumped over
     for (int i = 0; i < n; i++) move(g, in, dt / n);
     ChrMove m = chr_move(g); chr_update(&g->chr, &m, dt);
     camera(g, in, dt, 0);
+    g->ghost = g->ghost < g->stam ? g->stam : g->ghost + (g->stam - g->ghost) * fm_ease((g->rest > 0.25f ? 7 : 1.2f) * dt);        // the bar
+    const int busy = g->stam < STAM_MAX; g->show = fm_clamp(g->show + (busy ? 7 : -1.6f) * dt, 0, 1.4f);
 }
 
+int game_safe(const Game *g) { return g->act == ACT_ROLL && g->act_t <= ROLL_SAFE; }
+float game_stamina(const Game *g, float *lost, float *show, int *tired) { *lost = g->ghost / STAM_MAX; *show = fm_min(g->show, 1); *tired = g->tired; return g->stam / STAM_MAX; }
+void game_rest(Game *g) { g->stam = STAM_MAX; g->tired = 0; }
 int game_target(const Game *g, Vec3 *at) { if (g->lock < 0) return 0; *at = aim(g, g->lock); return 1; }
 const Camera *game_camera(const Game *g) { return &g->cam; }
 Vec3 game_player(const Game *g, float *yaw, float *speed) { if (yaw) *yaw = g->yaw; if (speed) *speed = g->speed; return g->pos; }

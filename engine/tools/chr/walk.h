@@ -23,7 +23,8 @@ static Walk walk(Game *g, const Level *l, int seed, float secs, int (*inside)(Ve
         if (t > gt || hypotf(goal.x - p.x, goal.z - p.z) < 0.4f) { gt = t + 5; goal = pick(p, level_zone(l, v3(p.x, p.y + 1, p.z)) == ZONE_IN, was); }
         if (t > next) { next = t + 0.3f + rnd() * 1.5f; in.rx = rnd() < 0.45f ? rnd() * 2 - 1 : 0; in.ry = rnd() < 0.35f ? rnd() * 2 - 1 : 0; in.run = rnd() < 0.35f; }
         float dx = goal.x - p.x, dz = goal.z - p.z, len = hypotf(dx, dz) + 1e-3f, m = rnd() < 0.02f ? 0 : 1; dx /= len; dz /= len; float sy = sinf(c->yaw), cy = cosf(c->yaw); in.lx = m * (-cy * dx + sy * dz); in.ly = m * (sy * dx + cy * dz);
-        game_update(g, &in, dt); t += dt; w.frames++; c = game_camera(g); const DynMesh *ms; int n = game_meshes(g, &ms); while (n && (ms[n - 1].tex == CHR_NPAGES || ms[n - 1].flags == (DYN_MUL | DYN_TWOSIDED))) n--;      // the dummies come last
+        const int run = in.run; if (fmodf(t, 3.7f) < 0.12f) in.run = 1;      // a tap: he dodges about 80 times
+        game_update(g, &in, dt); in.run = run; t += dt; w.frames++; c = game_camera(g); const DynMesh *ms; int n = game_meshes(g, &ms); while (n && (ms[n - 1].tex == CHR_NPAGES || ms[n - 1].flags == (DYN_MUL | DYN_TWOSIDED))) n--;      // the dummies come last
         if (!(fabsf(c->pos.x) < 1e3f && fabsf(c->pos.y) < 1e3f && fabsf(c->pos.z) < 1e3f && fabsf(c->yaw) < 10 && fabsf(c->pitch) < 10)) w.nan++;
         Vec3 ch = v3(p.x, p.y + 1, p.z);
         for (int k = 0; k < n; k++) for (int i = 0; i < ms[k].nverts; i++) { const DynVert *v = &ms[k].verts[i]; float d = fabsf(v->x - ch.x) + fabsf(v->y - ch.y) + fabsf(v->z - ch.z); if (!(d < (ms[k].flags & DYN_MUL ? 40 : 4))) w.nan++; }

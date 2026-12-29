@@ -19,3 +19,21 @@
 #define LOCK_CAM_MAX   4.0f          // ... and its fastest swing (rad/s)
 #define LOCK_CAM_TILT  0.12f         // looks down this much more than straight at the target
 #define LOCK_CAM_SIDE  0.45f         // how far over the right shoulder, so the player does not hide the target
+
+// ---- dodge: tap Circle while moving = roll that way, standing still = step back
+#define TAP_TIME       0.20f         // let go sooner than this and it was a tap, not a run
+#define QUEUE_TIME     0.30f         // a tap this long before the end of a dodge still counts
+#define ROLL_DIST      3.0f
+#define ROLL_TIME      0.65f
+#define ROLL_SAFE      0.33f         // cannot be hit until this long into the roll
+#define BACK_DIST      1.4f          // the step back
+#define BACK_TIME      0.42f
+
+// ---- stamina: running drains it everywhere
+#define STAM_MAX       100.0f
+#define STAM_ROLL      25.0f
+#define STAM_BACK      15.0f
+#define STAM_RUN       10.0f         // per second
+#define STAM_REFILL    40.0f         // per second (empty to full in 2.5 s) ...
+#define STAM_PAUSE     0.5f          // ... once nothing has used any for this long
+#define STAM_TIRED     20.0f         // run dry and there is no running or dodging until this much is back

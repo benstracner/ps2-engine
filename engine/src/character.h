@@ -41,7 +41,8 @@ typedef struct { float x, y, z, w; } Quat;
 typedef struct __attribute__((aligned(16))) { float m[4][4]; } Mat;      // columns: x axis, y axis, z axis, translation
 
 // What the player controller tells the character each step.
-typedef struct { Vec3 pos; float yaw, speed, turn, accel, dir; } ChrMove;      // feet, facing, m/s, rad/s, m/s^2 (all as really moved); dir: way it moves, relative to yaw
+typedef struct { Vec3 pos; float yaw, speed, turn, accel, dir; int clip; float clip_t; } ChrMove;      // feet, facing, m/s, rad/s, m/s^2 (all as really moved); dir: way it moves,
+                                                         // relative to yaw; clip: action being played, 0 = none, and how far along it is, 0..1
 
 typedef struct {                                         // one foot's planting state
     Vec3 lock, off, ank, from;                           // locked world contact; offset from the clip; corrected ankle; step start
@@ -59,8 +60,10 @@ typedef struct {
     const Level *l; ChrMove mv;
     float phase, idle, blend, spd;                       // gait cycle 0..1, idle clip time, smoothed clip speed
     float lean, lean_v, pitch, pitch_v, twist, twist_v;  // springs: into the turn, with acceleration, head and chest lead
-    float dw[CHR_NCLIPS - CHR_NGAIT]; int back;          // weights of the clips that walk sideways and backwards; hips turned for walking back
+    float dw[CHR_NLOCO - CHR_NGAIT]; int back;          // weights of the clips that walk sideways and backwards; hips turned for walking back
     float settle, drop;                                  // wait before a settling step; pelvis lowered to reach the lower foot
+    int clip; float clip_t, mix, ik, tilt;               // action; fade from the pose at the last change; how far the feet are planted; lie of the ground
+    Quat from[CHR_NBONES], last[CHR_NBONES]; Vec3 from_pel, last_pel;       // pose to fade from; the last one
     Foot foot[2];
     LightProbe lp; int lp_ok;
     Quat wq[CHR_NBONES]; Vec3 wp[CHR_NBONES];            // world pose
