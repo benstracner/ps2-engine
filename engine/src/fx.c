@@ -209,19 +209,20 @@ void hud_stamina(Renderer *r, float v, float lost, float show, int tired)
 {
     if (show < 0.02f) return;
     State st; memset(&st, 0, sizeof(st)); st.tex = -1; st.prog = VU_ENTRY_STD; st.amode = AM_VERTEX; rdr_state(r, &st);
-    const float x0 = 220, w = 200, y0 = 406, y1 = 411; const u32 a = (u32)(show * 116) << 24, b = (u32)(show * 70) << 24;
+    const float x0 = 27, w = 170, y0 = 28, y1 = 35; const u32 a = (u32)(show * 116) << 24, b = (u32)(show * 70) << 24;
     rect(r, x0 - 2, y0 - 2, x0 + w + 2, y1 + 2, 0x00080A0Cu | b);
     if (lost > v) rect(r, x0 + w * v, y0, x0 + w * lost, y1, 0x0060A8C8u | b);
     if (v > 0.002f) { const u32 hi = (tired ? 0x003848B0u : 0x0070B878u) | a, lo = (tired ? 0x00202C78u : 0x00407848u) | a, c[4] = { hi, hi, lo, lo }; rdr_screen_quad(r, x0, y0, x0 + w * v, y1, c, 0); }
+    for (int i = 1; i < 10; i++) rect(r, x0 + w * 0.1f * i, y1 - 4, x0 + w * 0.1f * i + 1, y1, 0x00080A0Cu | (u32)(show * 44) << 24);       // one mark every 10 points
 }
 
 void hud_draw(Renderer *r, u32 fps10, u32 tris_k)
 {
     State st; memset(&st, 0, sizeof(st)); st.tex = -1; st.prog = VU_ENTRY_STD; rdr_state(r, &st);
-    const float s = 2.2f, d = 8 * s;
-    rect(r, 10, 10, 16 + 3 * d + 12, 10 + 10 * s + 30, 0x80101010u);
-    number(r, 16, 15, s, fps10 / 10, 2, 0x8000E0FFu);
-    rect(r, 16 + 2 * d, 15 + 10 * s - 3, 16 + 2 * d + 3, 15 + 10 * s, 0x8000E0FFu);
-    number(r, 16 + 2 * d + 6, 15, s, fps10 % 10, 1, 0x8000E0FFu);
-    number(r, 16, 15 + 10 * s + 8, 1.2f, tris_k, 1, 0x80E0E0E0u);              // thousands of triangles
+    const float s = 2.2f, d = 8 * s, x = SCREEN_W - 27 - 3 * d - 12;       // top right (the picture is SCREEN_W wide and is stretched to 640)
+    rect(r, x - 6, 22, x + 3 * d + 12, 22 + 10 * s + 30, 0x80101010u);
+    number(r, x, 27, s, fps10 / 10, 2, 0x8000E0FFu);
+    rect(r, x + 2 * d, 27 + 10 * s - 3, x + 2 * d + 3, 27 + 10 * s, 0x8000E0FFu);
+    number(r, x + 2 * d + 6, 27, s, fps10 % 10, 1, 0x8000E0FFu);
+    number(r, x, 27 + 10 * s + 8, 1.2f, tris_k, 1, 0x80E0E0E0u);              // thousands of triangles
 }

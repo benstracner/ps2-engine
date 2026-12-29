@@ -16,4 +16,4 @@ if [ ! -x "$PS2DEV/ee/bin/mips64r5900el-ps2-elf-gcc" ]; then
 fi
 file "$PS2DEV/ee/bin/mips64r5900el-ps2-elf-gcc"
 "$PS2DEV/ee/bin/mips64r5900el-ps2-elf-gcc" --version | head -1
-echo "Done. Next: source .venv/bin/activate && source env.sh && make -C interior && ./run.sh interior"
+echo "Done. Next: source .venv/bin/activate && source env.sh && make -C engine && ./run.sh"

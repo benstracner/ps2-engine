@@ -92,7 +92,7 @@ Everything goes through one VIF1 DMA chain built by the EE each frame.
 ## Test arguments of the ELF (`tools/pcsx2/ps2test.sh elf outdir seconds args...`)
 - `view x y z yaw pitch [name]`: fixed camera, prints PERF, saves `host:<name>.tga`, prints `TEST DONE`
 - `tour`: runs the level's list of standard views, one PERF line each, plus the worst one. `tour shots` saves
-  screenshots too. The last three views put the character close to the camera (room, jetty, over the water)
+  screenshots too. The `fig_*` views at the end put the character close to the camera (room, jetty, over the water, locked on, rolling, dropping off the jetty)
 - `walk`: scripted controller input through `game_update` (out of the door, to the jetty and back), PERF for the worst frame.
   `walk n` saves a screenshot every n frames
 - PERF line: `PERF <name> frame_us= ee_us= wait_us= tris_vu= tris_ee= tex_up= fps=` plus `gpu_us=` (VIF1 start to the GS FINISH signal: VU1, DMA and uploads;

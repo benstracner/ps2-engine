@@ -332,6 +332,8 @@ static inline u32 clamp255(float v) { int i = (int)v; return (u32)(i < 0 ? 0 : i
 
 static void clip_tri(Renderer *r, const CV *a, const CV *b, const CV *c, u32 codes, int twosided)
 {
+    // Start at the same corner whatever the strip's order: a detail layer is the same triangle again, and only the same sums give the same depth.
+    if (b->x < a->x && b->x <= c->x) { const CV *t = a; a = b; b = c; c = t; } else if (c->x < a->x && c->x < b->x) { const CV *t = c; c = b; b = a; a = t; }
     CV p[2][12]; int n = 3, k = 0;
     p[0][0] = *a; p[0][1] = *b; p[0][2] = *c;
     if (codes & 1) { n = clip_plane(p[k], n, p[k ^ 1], 0, 0, -NEAR_PLANE); k ^= 1; if (n < 3) return; }

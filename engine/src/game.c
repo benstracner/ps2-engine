@@ -30,6 +30,7 @@ struct Game {
     Target tg[MAX_TARGETS]; int ntg, lock, armed, was; float blind, at;       // lock: index of the target, -1 = none; armed: the stick may switch
                                       // was, at: target of the last step and the direction it was in
     float act_t, act_way;             // dodge: time since it began, and the way it goes
+    float slip;                       // just fell off something: until this runs out he slides clear of it instead of jumping
     float held, tap; int was_run;     // Circle: how long it is down; time a tap is remembered
     float stam, rest, ghost, show; int tired;         // stamina; time since it was used; for the bar
     float moved;                      // speed over the ground: less than speed while pushing against something. Drives the legs
@@ -281,18 +282,22 @@ static void move(Game *g, const Input *in, float dt)
     if (g->stam >= STAM_TIRED) g->tired = 0;
 
     Vec3 p0 = g->pos; float moved = 0;
-    if (g->speed > 0) {
+    if (g->speed > 0 || g->slip > 0) {
         float s = fm_sin(g->yaw + g->dir), c = fm_cos(g->yaw + g->dir), d = g->speed * dt;
         // too steep ahead (banks, cliffs): do not climb. Ramps for steps stay well under this.
         float ahead = level_ground(l, p0.x + s * (d + 0.25f), p0.z + c * (d + 0.25f), p0.y, STEP_UP) - p0.y;
         if (ahead > 0.40f + d) d = 0;
-        if (dodging(g) && level_ground(l, p0.x + s * (d + 0.15f), p0.z + c * (d + 0.15f), p0.y, STEP_UP) < p0.y - 0.45f) d = 0;       // a dodge does not go over an edge
+        if (dodging(g) && level_ground(l, p0.x + s * (d + 0.15f), p0.z + c * (d + 0.15f), p0.y, STEP_UP) < p0.y - DODGE_DROP) d = 0;       // a dodge does not go over a high edge
         g->pos.x += s * d; g->pos.z += c * d;
         for (int i = 0; i < g->ntg; i++) {               // targets are solid; the level has the last word
             const float ox = g->pos.x - g->tg[i].pos.x, oz = g->pos.z - g->tg[i].pos.z, r = fm_sqrt(ox * ox + oz * oz), min = g->tg[i].r + P_RADIUS;
             if (r < min && r > 1e-4f && fm_abs(g->pos.y - g->tg[i].pos.y) < P_HEIGHT) { g->pos.x += ox * (min / r - 1); g->pos.z += oz * (min / r - 1); }
         }
-        level_collide(l, &g->pos, P_RADIUS, P_HEIGHT);
+        const float wx = g->pos.x, wz = g->pos.z; level_collide(l, &g->pos, P_RADIUS, P_HEIGHT);
+        if (g->slip > 0) {                               // at least as fast as he moves, so he still cannot enter a wall
+            const float ex = g->pos.x - wx, ez = g->pos.z - wz, e = fm_sqrt(ex * ex + ez * ez), top = (g->speed + 2.0f) * dt; g->slip -= dt;
+            if (e > top) { g->pos.x = wx + ex * top / e; g->pos.z = wz + ez * top / e; }
+        }
         float mvx = g->pos.x - p0.x, mvz = g->pos.z - p0.z, real = fm_sqrt(mvx * mvx + mvz * mvz) / dt;
         if (real < g->speed) g->speed += (fm_max(real, 0.0f) - g->speed) * fm_ease(12 * dt);          // walking into a wall slows down
         moved = fm_min(real, g->speed);
@@ -301,9 +306,10 @@ static void move(Game *g, const Input *in, float dt)
     g->accel += ((g->speed - v0) / dt - g->accel) * fm_ease(14 * dt);
 
     float gy = level_ground(l, g->pos.x, g->pos.z, g->pos.y, STEP_UP), run = fm_max(g->speed * dt, 0.004f);
-    if (gy < g->pos.y - 0.30f) {                         // walked off an edge: fall
+    if (gy < g->pos.y - (g->vy < 0 ? 0 : 0.30f)) {       // walked off an edge: fall
+        g->slip = 0.4f;
         g->vy -= 9.81f * dt; g->pos.y += g->vy * dt;
-        if (g->pos.y < gy) { g->pos.y = gy; g->vy = 0; }
+        if (g->pos.y <= gy) { g->pos.y = gy; g->step_off += LAND_DIP * g->vy; g->vy = 0; }       // the knees take the landing
     } else {                                             // ramps are followed exactly, sudden steps are eased
         float d = gy - g->pos.y; g->vy = 0; g->pos.y = gy;
         if (fm_abs(d) > run * 0.9f) g->step_off -= d;

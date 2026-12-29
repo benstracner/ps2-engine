@@ -111,17 +111,21 @@ int app_walk_input(App *a, Input *in, float dt)
     in->rx = turn > 0.5f ? -1 : turn < -0.5f ? 1 : -turn * 2;
     return 1;
 }
-// The figure close to a fixed camera: 0 in the room, 1 on the jetty from the front, 2 the same from the side, over the water.
+// The figure close to a fixed camera: 0 in the room, 1 on the jetty from the front, 2 the same from the side, over the water, 3 locked on, 4 rolling, 5 dropping off the jetty.
 const char *app_figure(App *a, int k, Vec3 *cam, float *yaw, float *pitch)
 {
-    static const char *const name[5] = { "fig_room", "fig_jetty", "fig_water", "fig_lock", "fig_roll" };
-    const Prop *pr; if (k > 4 || (k >= 3 && !level_props(&a->lv, &pr))) return 0;
+    static const char *const name[6] = { "fig_room", "fig_jetty", "fig_water", "fig_lock", "fig_roll", "fig_drop" };
+    const Prop *pr; if (k > 5 || (k >= 3 && !level_props(&a->lv, &pr))) return 0;
     app_walk_start(a);
     Vec3 p = game_player(a->game, 0, 0); if (k) { p = level_spawn(&a->lv, 0); p.z += 14; }
     game_place(a->game, p, k ? 0.3f : 2.6f); p.y = level_ground(&a->lv, p.x, p.z, p.y, 0.4f);
     const Vec3 o = k == 0 ? v3(1.7f, 1.5f, -1.2f) : k == 1 ? v3(0.7f, 1.6f, 2.0f) : v3(6.0f, 1.9f, -3.5f);
     *cam = v3add(p, o); *yaw = atan2f(-o.x, -o.z); *pitch = atan2f(1.05f - o.y, sqrtf(o.x * o.x + o.z * o.z));
-    if (k >= 3) {                                                              // locked on to the first dummy, walking round it, as the player sees it
+    if (k == 5) {                                                              // dropping off the side of the jetty onto the shore, seen from the lake
+        const Input fwd = { .ly = 1 }; game_place(a->game, v3(p.x, p.y, -92.2f), 1.5708f);
+        for (int i = 0; i < 90 && game_player(a->game, 0, 0).y > p.y - 0.15f; i++) game_update(a->game, &fwd, 1 / 30.0f);
+        p = game_player(a->game, 0, 0); *cam = v3add(p, v3(1.6f, 1.0f, 3.6f)); *yaw = 3.1416f + 0.42f; *pitch = -0.05f;
+    } else if (k >= 3) {                                                       // locked on to the first dummy, walking round it, as the player sees it
         const Input none = { .run = 0 }, press = { .lock = 1 }, round = { .lx = 1 };
         game_place(a->game, v3(pr->x + 0.5f, pr->y, pr->z + 3.2f), 3.1416f); game_update(a->game, &none, 1 / 30.0f); game_update(a->game, &press, 1 / 30.0f);
         for (int i = 0; i < 50; i++) game_update(a->game, i < 20 ? &none : &round, 1 / 30.0f);

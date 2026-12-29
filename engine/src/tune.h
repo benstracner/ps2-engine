@@ -28,6 +28,10 @@
 #define ROLL_SAFE      0.33f         // cannot be hit until this long into the roll
 #define BACK_DIST      1.4f          // the step back
 #define BACK_TIME      0.42f
+#define DODGE_DROP     1.2f          // a dodge stops at an edge higher than this
+
+// ---- dropping off an edge
+#define LAND_DIP       0.030f        // how far the knees give, metres per m/s of falling
 
 // ---- stamina: running drains it everywhere
 #define STAM_MAX       100.0f

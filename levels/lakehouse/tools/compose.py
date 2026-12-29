@@ -266,7 +266,13 @@ boxes += [lb(x - 0.07, FOOT, zp - 0.07, x + 0.07, 2.3, zp + 0.07) for x in xs] +
 boxes += [lb(0.80, 0, -ZO - 0.46, 1.88, 0.46, -ZO), lb(-3.92, FOOT, -ZO - 0.50, -2.74, 0.75, -ZO), lb(DECK['x0'], FOOT, DECK['z0'], DECK['x1'], DECK['y'] - 0.04, -ZO)]
 sz1 = DECK['z0'] - STEP['run'] * STEP['n']; boxes += [lb(x - 0.03, FOOT, sz1, x + 0.03, DECK['y'] - 0.04, DECK['z0']) for x in (STEP['x0'], STEP['x1'])]
 J = JETTY; jx, jw = J['x'], J['w'] / 2
-boxes += [[jx + sx * (jw + 0.17) - 0.17, -3.0, -97.3, jx + sx * (jw + 0.17) + 0.17, 1.6, J['z1'] + 0.3] for sx in (-1, 1)] + [[jx - 1.6, -3.0, J['z1'], jx + 1.6, 1.6, J['z1'] + 0.3]]
+import build_height
+HF, hfm = build_height.heightfield(m['P'], T[(tcls == 'zoneA') & keep])
+def walk_y(x, z):          # the ground one walks on: the mesh, up to 0.4 m off the smooth H at the shore
+    a, b_ = (x - hfm['x0']) / hfm['cell'], (z - hfm['z0']) / hfm['cell']; i, j = int(a), int(b_); a -= i; b_ -= j; return float((HF[i, j] * (1 - b_) + HF[i, j + 1] * b_) * (1 - a) + (HF[i + 1, j] * (1 - b_) + HF[i + 1, j + 1] * b_) * a)
+wet = [next(z for z in np.arange(J['z0'], J['z1'], 0.05) if walk_y(jx + sx * (jw + 0.6), z) < 0.02) for sx in (-1, 1)]      # over land one can drop off the sides; over water an invisible wall
+boxes += [[jx + sx * (jw + 0.17) - 0.17, -3.0, round(float(z), 3), jx + sx * (jw + 0.17) + 0.17, 1.6, J['z1'] + 0.3] for sx, z in zip((-1, 1), wet)] + [[jx - 1.6, -3.0, J['z1'], jx + 1.6, 1.6, J['z1'] + 0.3]]
+boxes += [[jx - jw - 0.03, -3.0, J['z0'], jx + jw + 0.03, J['y'] - 0.07, J['z1']]]                  # not under the deck: stops whoever stands too low to step up on it (STEP_UP in game.c)
 rz1 = CZ - DECK['z0'] + 1.9; ry1 = float(H(CX - 2.75, rz1))
 floors = [dict(x0=CX - X1, z0=CZ - Z1, x1=CX + X1, z1=CZ + ZO + 0.03, y0=FLOOR_Y, y1=FLOOR_Y, axis='x'), dict(x0=CX - X1, z0=CZ - 1.25, x1=CX - 2.90, z1=CZ + 0.65, y0=FLOOR_Y + 0.08, y1=FLOOR_Y + 0.08, axis='x'),
           dict(x0=CX - DECK['x1'], z0=CZ + ZO, x1=CX - DECK['x0'], z1=CZ - DECK['z0'], y0=FLOOR_Y + DECK['y'], y1=FLOOR_Y + DECK['y'], axis='x'),
@@ -278,9 +284,8 @@ for (x, z, s) in m['trees']:
 for (x, z, s) in m['rocks']:
     if BD[0] - 4 < x < BD[2] + 4 and BD[1] - 4 < z < BD[3] + 4: gy = float(H(x, z)); cyl.append([x, z, 0.85 * s, gy - 1, gy + 0.36 * s])
 cyl += [[jx + 2.6, J['z1'] - 3.5, 1.2, -1.0, 1.1], [CX - sd[0], CZ - sd[1], 0.25, FLOOR_Y, FLOOR_Y + 0.7], [CX + 0.14, CZ + ZO + 0.40, 0.27, 0.8, FLOOR_Y + 0.28]]
+cyl += [[x, z, 0.13, -1.0, J['y'] + 0.65] for x, z in cabin.JPOSTS if z < max(wet)]
 cyl = [[round(float(a), 4) for a in c] for c in cyl]
-import build_height
-HF, hfm = build_height.heightfield(m['P'], T[(tcls == 'zoneA') & keep])
 
 # ---------------------------------------------------------------- probes
 PR = Ep[:, :13].copy(); pp = S['pp']

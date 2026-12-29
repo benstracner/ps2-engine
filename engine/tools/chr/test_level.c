@@ -111,9 +111,9 @@ static void dodges(void)
     for (int i = 0; i < 3000; i++) {
         const float *q = R[i % 5]; Vec3 p = v3(q[0] + rnd() * (q[2] - q[0]), 0, q[1] + rnd() * (q[3] - q[1])); p.y = q[4] < 0 ? level_height(&L, p.x, p.z) + 0.1f : q[4]; Vec3 c = p; c.y = level_ground(&L, p.x, p.z, p.y, 0.42f); const Vec3 c0 = c; level_collide(&L, &c, 0.3f, 1.8f); if (gap(c, c0) > 1e-3f || inside(v3(c.x, c.y + 1, c.z), 0.3f) || c.y < L.h->min_ground) continue;
         Game *g = start(); game_place(g, c, rnd() * 6.283f); const float a = rnd() * 6.283f; const Input go = { sinf(a), cosf(a) }; const int fps = i & 1 ? 30 : 60; press_for(g, go, 0.1f, fps); const int on_jetty = i % 5 == 2; n++; float y = game_player(g, 0, 0).y;
-        for (int k = 0; k < 0.8f * fps && act_of(g); k++) { game_update(g, &none, 1.0f / fps); const Vec3 e = game_player(g, 0, 0); if (inside(v3(e.x, e.y + 1, e.z), 0)) in_++; if (y - e.y > 0.45f) fell++; if (e.y < L.h->min_ground - 0.05f) wet++; if (on_jetty && e.y < 0.4f && e.z > -94) jet++; y = e.y; }
+        for (int k = 0; k < 0.8f * fps && act_of(g); k++) { game_update(g, &none, 1.0f / fps); const Vec3 e = game_player(g, 0, 0); if (inside(v3(e.x, e.y + 1, e.z), 0)) in_++; if (y - e.y > 0.31f) fell++; if (e.y < L.h->min_ground - 0.05f) wet++; if (on_jetty && y > 0.74f && fabsf(e.x + 12) > 1.28f && e.z > -91.0f) jet++; y = e.y; }
     }
-    check("no roll ends in a wall", in_ == 0 && n > 1500, "%.0f frames inside, %.0f rolls", in_, n); check("  nor over an edge", fell == 0, "%.0f", fell, 0); check("  nor off the jetty or in deep water", jet + wet == 0, "%.0f", jet + wet, 0);
+    check("no roll ends in a wall", in_ == 0 && n > 1500, "%.0f frames inside, %.0f rolls", in_, n); check("  nor drops in one frame", fell == 0, "%.0f", fell, 0); check("  nor off the jetty into the water", jet + wet == 0, "%.0f", jet + wet, 0);
     // tap, hold, queue
     Game *g = start(); const Input fwd = { 0, 1 }; game_place(g, v3(4, 1, -98), 1.4f); press_for(g, fwd, 0.4f, 60); int ok = !act_of(g); game_update(g, &fwd, 1 / 60.0f); ok &= !act_of(g); check("holding Circle runs, does not dodge", ok, "", 0, 0);
     steps(g, none, 1, 60); game_rest(g); press_for(g, fwd, 0.1f, 60); steps(g, fwd, 0.45f, 60); ok = act_of(g) == CLIP_ROLL; press_for(g, fwd, 0.05f, 60); steps(g, fwd, 0.3f, 60); ok &= act_of(g) == CLIP_ROLL && fabsf(stam(g, &tired) - 50) < 0.5f; steps(g, fwd, 1, 60); ok &= !act_of(g); check("a tap near the end queues one more", ok, "stamina %.0f", stam(g, &tired), 0);
@@ -123,6 +123,34 @@ static void dodges(void)
     game_place(g, v3(9, 1, -98), 1.4f); for (int i = 0; i < 40; i++) { press_for(g, i & 1 ? (Input){ 0, -1 } : fwd, 0.05f, 60); for (int k = 0; k < 40; k++) { game_update(g, &fwd, 1 / 60.0f); low = fminf(low, stam(g, &tired)); } } check("stamina never below zero", low >= 0 && low < 10, "lowest %.1f", low, 0);
     float rest = 0; game_place(g, v3(9, 1, -98), 1.4f); for (int i = 0; i < 4; i++) { press_for(g, i & 1 ? (Input){ 0, -1 } : fwd, 0.05f, 60); steps(g, none, 0.62f, 60); } while (act_of(g)) game_update(g, &none, 1 / 60.0f); const float s0 = stam(g, &tired); while (rest < 9 && stam(g, &tired) < 99.99f) { game_update(g, &none, 1 / 60.0f); rest += 1 / 60.0f; }
     check("then it fills again", s0 < 1 && fabsf(rest - (STAM_PAUSE + STAM_MAX / STAM_REFILL)) < 0.15f, "from %.0f in %.2f s", s0, rest);
+}
+
+// The jetty: over dry land one can drop off its sides, however one moves; over water not; and nobody walks through it from below.
+static void drops(void)
+{
+    static const Input none; int n = 0, stuck = 0, under = 0, in_ = 0, over = 0, wet = 0, slow = 0; float hop = 0, dip = 0; srand(5);
+    for (int i = 0; i < 1200; i++) {
+        const int fps = i & 1 ? 30 : 60, side = i & 2 ? 1 : -1, how = i / 4 % 4, dry = i / 16 % 3 != 0; const float dt = 1.0f / fps, z = dry ? -96.5f + rnd() * 4.3f : -90.3f + rnd() * 22, slant = (rnd() - 0.5f) * (dry ? 0.6f : 2.4f);
+        Game *g = start(); game_place(g, v3(-12, 0.8f, z), side * 1.5708f); const float yaw = game_camera(g)->yaw, dx = side * cosf(slant), dz = sinf(slant), sy = sinf(yaw), cy = cosf(yaw);
+        Input go = { -cy * dx + sy * dz, sy * dx + cy * dz }; if (how == 0) { go.lx *= 0.4f; go.ly *= 0.4f; } go.run = how == 2; if (how == 3) press_for(g, go, 0.1f, fps);       // creep, walk, run, roll
+        Vec3 p = game_player(g, 0, 0); int off = 0; float t = 0; n++;
+        for (; t < 5; t += dt) {
+            const Vec3 q = p, s0 = seen_pos(g); if (off > (i / 4 & 3) * 2) go = none;              // let go of the stick at the edge, or a little later
+            game_rest(g); game_update(g, &go, dt); p = game_player(g, 0, 0); const float sp = ((struct GameView *)g)->speed; hop = fmaxf(hop, gap(p, q) - (sp + 2.05f) * dt); dip = fmaxf(dip, s0.y - seen_pos(g).y - 5.0f * dt); if (!off && fabsf(p.x + 12) > 1.28f) { off = 1; over += p.z > -91.0f; }
+            const float gy = level_ground(&L, p.x, p.z, p.y, 0.42f); if (fabsf(p.x + 12) < 1.15f && p.y < 0.6f) under++; if (inside(v3(p.x, p.y + 1, p.z), 0)) in_++; if (p.y < gy - 0.01f) in_++;
+            if (off && ++off > 1.2f * fps) break;
+        }
+        if (dry) { if (!off) stuck += fabsf(fmodf(p.z + 97 + 1.5f, 3) - 1.5f) > 0.45f;       // a post may stop him
+            else if (fabsf(p.y - level_ground(&L, p.x, p.z, p.y, 0.42f)) > 0.01f) slow++; } if (p.y < L.h->min_ground - 0.01f) wet++;
+    }
+    check("one can drop off the jetty onto land", stuck + slow == 0, "%.0f of %.0f did not", stuck + slow, n); check("  but not into the water", over + wet == 0, "%.0f", over + wet, 0); check("  never ends up in something", in_ == 0, "%.0f frames", in_, 0);
+    check("  sinks and slides smoothly", hop < 0.01f && dip < 0.06f, "%.1f cm sideways, %.1f cm down too much in a frame", hop * 100, dip * 100);
+    int up = 0, no = 0; for (int i = 0; i < 400; i++) {      // from the ground: up where it is low, stopped where it is high
+        const int side = i & 1 ? 1 : -1; const float z = -96.5f + rnd() * 5.2f; Game *g = start(); game_place(g, v3(-12 + side * 2.6f, level_height(&L, -12 + side * 2.6f, z) + 0.05f, z), -side * 1.5708f); const Input go = { 0, 1, 0, 0, i & 2 };
+        const float gy = level_height(&L, -12 + side * 1.5f, z); int on = 0; for (int k = 0; k < 90; k++) { game_rest(g); game_update(g, &go, 1 / 60.0f); const Vec3 p = game_player(g, 0, 0); on |= fabsf(p.x + 12) < 1.0f && p.y > 0.7f; if (fabsf(p.x + 12) < 1.15f && p.y < 0.6f) under++; }
+        if (gy > 0.42f && !on && fabsf(fmodf(z + 97 + 1.5f, 3) - 1.5f) > 0.5f) up++; if (gy < 0.30f && on) no++;
+    }
+    check("one steps up on it where it is low", up == 0, "%.0f did not", up, 0); check("  and is stopped where it is high", no + under == 0, "%.0f, %.0f frames under the deck", no, under);
 }
 
 // Knees must not jerk: how far a knee, seen from its hip, departs from steady motion within one frame (second difference), over
@@ -173,7 +201,7 @@ int main(int c, char **v)
     fclose(f);
     if (c > 2) { verbose = c > 3 ? atoi(v[3]) : 1; Walk w = walk(start(), &L, atoi(v[2]), 300, inside, pick, trunk); printf("%d jumps, worst %.2f, hidden %.1f%%, off %d, behind %d of %d\n", w.pops, w.jump, w.hid * 100, w.off, w.occl, w.frames); return 0; }
     static const int SEEDS[8] = { 5, 1, 2, 3, 77, 1234, 4242, 9001 }; walks(start, &L, SEEDS, 8, inside, pick, trunk, "in a trunk");
-    knees(); locks(); dodges();
+    knees(); locks(); dodges(); drops();
     printf("      goals chosen from: room %d, door %d, porch %d, ramp %d, meadow %d, jetty %d\n", used[0], used[1], used[2], used[3], used[4], used[5]);
     printf(fails ? "%d CHECKS FAILED\n" : "ALL CHECKS PASSED\n", fails); return fails != 0;
 }

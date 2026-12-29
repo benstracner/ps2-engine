@@ -13,4 +13,4 @@ The first level, `levels/lakehouse/`, joins the two original demos: the study fr
 `lake/`. The demos still build on their own (`make -C lake && ./run.sh lake`) and serve as references.
 Design: `docs/ENGINE.md`. Texture sources: `levels/lakehouse/README.md`.
 
-`prebuilt/` has working ELFs of the two demos. Project notes, rules and roadmap: `CLAUDE.md`.
+Project notes, rules and roadmap: `CLAUDE.md`.
