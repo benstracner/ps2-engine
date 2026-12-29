@@ -173,6 +173,17 @@ void fx_draw(Fx *f, Renderer *r)
     if (r->nvis[ZONE_OUT]) sun(f, r); else f->sun_vis = -1;
 }
 
+void fx_marker(Fx *f, Renderer *r, Vec3 at)
+{
+    Vec3 d = v3sub(r->pos, at); const float len = sqrtf(v3dot(d, d)), s = 0.0085f * (len < 2 ? 2 : len) * (1 + 0.06f * sinf(f->time * 4));     // the same size on screen at any distance
+    if (len < 0.8f) return;
+    at = v3add(at, v3scale(d, 0.45f / len));                                   // in front of the body, not inside it
+    billboard(&qv[0], at, v3scale(r->right, s * 3.2f), v3scale(r->up, s * 3.2f), 0x0060B8FFu | (52u << 24));
+    billboard(&qv[4], at, v3scale(r->right, s), v3scale(r->up, s), 0x00E0F4FFu | (128u << 24));
+    billboard(&qv[8], at, v3scale(r->right, s), v3scale(r->up, s), 0x00E0F4FFu | (128u << 24));
+    add_state(r, f->t_glow); rdr_quads(r, qv, 3);
+}
+
 // ------------------------------------------------------------------ HUD: seven-segment digits
 static void rect(Renderer *r, float x0, float y0, float x1, float y1, u32 c) { const u32 k[4] = { c, c, c, c }; rdr_screen_quad(r, x0, y0, x1, y1, k, 0); }
 static void number(Renderer *r, float x, float y, float s, u32 value, int digits, u32 c)

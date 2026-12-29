@@ -8,20 +8,22 @@ static inline float clampf(float v, float a, float b) { return v < a ? a : (v > 
 int level_init(Level *l, const void *blob)
 {
     const LevelHdr *h = (const LevelHdr *)blob; const u8 *b = (const u8 *)blob;
-    if (memcmp(h->magic, "LVL1", 4) || h->version != 2) return 0;
+    if (memcmp(h->magic, "LVL1", 4) || h->version != 3) return 0;
     memset(l, 0, sizeof(*l));
     l->h = h;
 #define S(field, count, id) do { l->field = (const void *)(b + h->s[id].ofs); l->count = h->s[id].n; } while (0)
     l->mat = (const Material *)(b + h->s[S_MAT].ofs); l->grp = (const Group *)(b + h->s[S_GROUP].ofs); l->bat = (const VBatch *)(b + h->s[S_BATCH].ofs);
     for (int i = 0; i < PASS_COUNT; i++) S(list[i], nlist[i], S_LIST0 + i);
     S(tex, ntex, S_TEX); S(portal, nportal, S_PORTAL); S(zbox, nzbox, S_ZONEBOX); S(floor, nfloor, S_FLOOR); S(box, nbox, S_BOX); S(cyl, ncyl, S_CYL);
-    S(grid, ngrid, S_GRID); S(shaft, nshaft, S_SHAFT); S(fire, nfire, S_FIRE); S(view, nview, S_VIEW);
+    S(grid, ngrid, S_GRID); S(shaft, nshaft, S_SHAFT); S(fire, nfire, S_FIRE); S(view, nview, S_VIEW); S(prop, nprop, S_PROP);
 #undef S
     l->probe = (const float *)(b + h->s[S_PROBE].ofs); l->hf = (const float *)(b + h->s[S_HF].ofs);
     l->vif = (const QW *)(b + h->s[S_VIF].ofs); l->texdata = b + h->s[S_TEXDATA].ofs;
     l->sun = v3(h->sun_dir[0], h->sun_dir[1], h->sun_dir[2]);
     return 1;
 }
+
+int level_props(const Level *l, const Prop **out) { *out = l->prop; return (int)l->nprop; }
 
 int level_find_tex(const Level *l, const char *name)
 {

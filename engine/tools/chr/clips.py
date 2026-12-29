@@ -116,6 +116,59 @@ def gait(v, info):
     info.append('%-6s %.2f m/s, stride %.2f m, %.2f s, pelvis %+.3f m, knee bend %.0f..%.0f deg' % (v['name'], v['speed'], v['stride'], v['stride'] / v['speed'], base, min(kn), max(kn)))
     return dict(name=v['name'], speed=v['speed'], stride=v['stride'], time=v['stride'] / v['speed'], frames=fr)
 
+# Walking while facing a target: the feet travel along `ang` (degrees, + = to the left) and the chest stays to the front.
+# `turn` is how far the hips' frame is turned: with the travel when going forwards, by half a turn less when going backwards. The left foot
+# keeps to the left of that frame, so going sideways the feet pass in front of and behind each other instead of colliding.
+STRAFES = {  # ang, turn, speed, stride
+    'fwd_l': (45, 45, 1.50, 1.22), 'side_l': (90, 90, 1.30, 1.02), 'fwd_r': (-45, -45, 1.50, 1.22), 'side_r': (-90, -90, 1.30, 1.02),
+    'back': (180, 0, 1.15, 0.98), 'back_l': (135, -45, 1.15, 0.98), 'back_r': (-135, 45, 1.15, 0.98), 'bside_l': (90, -90, 1.30, 1.02), 'bside_r': (-90, 90, 1.30, 1.02),
+}
+def strafe(name, info):
+    ang, turn, speed, S = STRAFES[name]; W = 2 * np.pi; du = 0.62; back = abs(ang - turn) > 90
+    d = np.array([np.sin(ang * D), 0, np.cos(ang * D)]); t = turn * D; side = abs(np.sin(t)); n = np.array([np.cos(t), 0, -np.sin(t)])
+    hip = 0.42 * t; wid = 0.075 + 0.060 * side; u0 = S * du / 2 + (-0.01 if side > 0.9 else -0.02 if back else -0.02); heel = not back and side < 0.9; to, land = (10 if back else 36) * D, (16 if back else 14 if heel else 5) * D
+    def foot(s):
+        yaw = 0.55 * t + s * 8 * D; Ry = ry(yaw)
+        def stance(q):                                       # rolls over the ball at the end; lands on the heel forwards, on the ball otherwise
+            f, piv, k = 0.0, BALL, 2
+            if q < 0.10: f = (land if heel else -land) * (1 - q / 0.10) ** 1.5; k = 3; piv, k = (HEEL, 1 if f > 2 * D else 2) if heel else (BALL, 3)
+            elif q > 0.40: f = -to * ((q - 0.40) / (du - 0.40)) ** 1.6; k = 3
+            return np.array([0, 0.095, 0]) + n * s * wid + d * (u0 - S * q) + Ry @ (piv - rx(-f) @ piv), f, k
+        e = 1e-3; (A, fa, _), (A1, _, _), (Z, fz, _), (Z1, _, _) = stance(du), stance(du - e), stance(0), stance(e); L = 1 - du
+        v0, v1 = (A - A1) / e, (Z1 - Z) / e; ks = [du, du + 0.32 * L, du + 0.70 * L, 1.0]
+        K = np.array([A, A + (Z - A) * 0.26 + n * s * 0.015, A + (Z - A) * 0.80 + n * s * 0.010, Z]); K[1, 1], K[2, 1] = (0.175, 0.150) if back else (0.205, 0.135)
+        v1 = v1.copy(); v1[1] = max(-0.9, v1[1]); P = CubicSpline(ks, K, bc_type=((1, v0), (1, v1)))
+        F = CubicSpline([du, du + 0.35 * L, 1.0], [fa, (-14 if back else -30) * D, fz], bc_type='clamped')
+        def f(q):
+            q = q % 1.0
+            if q <= du: a, p, k = stance(q)
+            else: a, p, k = P(q), float(F(q)), 0
+            return a, Ry @ rx(-p), max(-p, 0) if k == 3 else 0.10 * np.sin(np.pi * (q - du) / L) if k == 0 else 0.0, k
+        return f
+    feet = {1: foot(1), -1: foot(-1)}
+    def pose(p, base):
+        loc = {m: np.eye(3) for m in NAMES}; c1, s1w = np.cos(W * (p - 0.02)), np.sin(W * (p + 0.07))
+        yaw = hip - (4.5 * D * c1 if not back else -3.0 * D * c1) * (1 - 0.6 * side); lst = 2.6 * D * s1w; tilt = (1 if back else 3) * D
+        loc['pelvis'] = ry(yaw) @ rx(tilt) @ rz(lst); sway = 0.020 * np.sin(W * (p - 0.03)); pel = n * sway + np.array([0, base + 0.014 * np.cos(2 * W * (p - 0.27)), 0])
+        cy = 0.10 * t + 2.5 * D * c1 * (1 - side); lean = (3.0 if back else 5.0) * D; cr = -0.35 * lst - 1.5 * D * np.sin(ang * D)      # the chest leans a little into the travel
+        chest = ry(cy) @ rx(lean) @ rz(cr); s1 = ry(yaw + (cy - yaw) * 0.5) @ rx(tilt + (lean - tilt) * 0.45) @ rz(lst + (cr - lst) * 0.45)
+        loc['spine1'] = loc['pelvis'].T @ s1; loc['spine2'] = s1.T @ chest; head = rx(2.5 * D); nk = ry(0.5 * cy) @ rx(lean * 0.75 + 4 * D) @ rz(0.5 * cr)
+        loc['neck'] = chest.T @ nk; loc['head'] = nk.T @ head
+        for sd, q in (('L', p), ('R', p + 0.5)):
+            sw = np.cos(W * (q - 0.03)) * (1 - 0.5 * side); el = np.cos(W * (q - 0.10)); wr = np.cos(W * (q - 0.16))
+            a = arm((2 + 9 * sw) * D, (12 + 1.5 * sw) * D, (34 - 5 * el) * D, 12 * D, -6 * D, (4 - 4 * wr) * D, 30 * D, (1.5 * D * np.cos(2 * W * (q - 0.1)), 1.2 * sw * D))
+            for k, R in a.items(): loc[k[:-1] + sd] = R if sd == 'L' else mirror(R)
+        Rw, P = fk([loc[m] for m in NAMES], pel); worst = 0; con = []
+        for sd, s, q in (('L', 1, p), ('R', -1, p + 0.5)):
+            ank, Rf, tb, k = feet[s](q); con.append(k); th, sh, r = solve_leg(P[B['thigh' + sd]], ank, Rf, Rw[0], s, 0.12); worst = max(worst, r)
+            loc['thigh' + sd] = Rw[0].T @ th; loc['shin' + sd] = th.T @ sh; loc['foot' + sd] = sh.T @ Rf; loc['toe' + sd] = rx(-tb)
+        return loc, pel, con, worst
+    base = 0.0
+    while max(pose(i / NF, base)[3] for i in range(NF)) > 0.992: base -= 0.0025
+    fr = [pose(i / NF, base)[:3] for i in range(NF)]; gap = min(np.linalg.norm((feet[1](i / 64)[0] - feet[-1](i / 64 + 0.5)[0])) for i in range(64))
+    info.append('%-7s %.2f m/s, stride %.2f m, %.2f s, pelvis %+.3f m, ankles never closer than %.2f m' % (name, speed, S, S / speed, base, gap))
+    return dict(name=name, speed=speed, stride=S, time=S / speed, frames=fr)
+
 def idle(info):
     n, T = 40, 6.4; W = 2 * np.pi; fr = []
     def pose(t, base):
@@ -140,6 +193,7 @@ def idle(info):
 def build():
     info = []; out = [idle(info)]
     for k, v in GAITS.items(): v['name'] = k; out.append(gait(v, info))
+    out += [strafe(k, info) for k in STRAFES]
     for c in out:                                             # to arrays, quaternions made continuous in time
         q = np.array([[quat(f[0][n]) for n in NAMES] for f in c['frames']])
         for i in range(1, len(q)): s = np.sign((q[i] * q[i - 1]).sum(-1)); q[i] *= np.where(s == 0, 1, s)[:, None]

@@ -12,7 +12,7 @@ else
 SRC = ../levels/$(LEVEL)/build
 BIN = ../levels/$(LEVEL)/data/level.bin
 endif
-GAME   = $(if $(NOGAME),,$(if $(wildcard src/game.c),game character))
+GAME   = $(if $(NOGAME),,$(if $(wildcard src/game.c),game character dummy))
 DEFS   = $(if $(GAME),-DHAVE_GAME)
 MODS   = gfx level render fx post app $(GAME)
 O      = build/$(if $(NOGAME),nogame,obj)

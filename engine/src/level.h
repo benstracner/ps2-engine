@@ -30,7 +30,7 @@ typedef struct { char name[16]; float x, y, z, yaw, pitch; } StdView;
 
 typedef struct { u32 n, ofs; } Sect;
 enum { S_MAT, S_GROUP, S_BATCH, S_LIST0, S_LIST1, S_LIST2, S_TEX, S_PORTAL, S_ZONEBOX, S_FLOOR, S_BOX, S_CYL, S_GRID,
-       S_PROBE, S_SHAFT, S_FIRE, S_VIEW, S_HF, S_VIF, S_TEXDATA, S_COUNT };
+       S_PROBE, S_SHAFT, S_FIRE, S_VIEW, S_HF, S_PROP, S_VIF, S_TEXDATA, S_COUNT };
 
 typedef struct {
     char magic[4]; u32 version, size, pad;
@@ -55,6 +55,7 @@ struct Level {
     const ProbeGrid *grid; u32 ngrid; const float *probe;
     const Shaft *shaft; u32 nshaft; const Fire *fire; u32 nfire;
     const StdView *view; u32 nview;
+    const Prop *prop; u32 nprop;
     const float *hf;
     const QW *vif; const u8 *texdata;
     Vec3 sun;

@@ -4,6 +4,10 @@
 
 typedef struct Level Level;
 
+// Things the game places when a level starts.
+enum { PROP_DUMMY = 1 };
+typedef struct { float x, y, z, yaw; u32 kind; } Prop;
+
 enum { ZONE_OUT = 0, ZONE_IN = 1 };
 
 // Light at a point for moving objects. Irradiance for a surface with unit normal n, per channel c:
@@ -16,6 +20,7 @@ typedef struct {
     float exposure;           // multiply radiance by this before the tonemap curve (matches the baked zone)
 } LightProbe;
 
+int   level_props(const Level *l, const Prop **out);
 Vec3  level_spawn(const Level *l, float *yaw);
 int   level_zone(const Level *l, Vec3 p);
 // Highest walkable surface at (x, z) that is no higher than feet_y + step_up. Falls back to the terrain.

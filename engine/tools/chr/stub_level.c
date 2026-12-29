@@ -32,6 +32,8 @@ float stub_floor(float x, float z, float lim)               // highest walkable 
     for (int i = 7; i < STUB_NBOX; i++) { const float *b = STUB_BOX[i]; if (x >= b[0] && x <= b[3] && z >= b[2] && z <= b[5] && b[4] <= lim && b[4] > g) g = b[4]; }
     return g;
 }
+Prop stub_prop[4]; int stub_nprop;
+int level_props(const Level *l, const Prop **out) { *out = stub_prop; return stub_nprop; }
 Vec3 level_spawn(const Level *l, float *yaw) { *yaw = 0; return v3(0, 0, 0); }
 int level_zone(const Level *l, Vec3 p) { return p.x > -3.6f && p.x < 3.6f && p.z > -9.1f && p.z < -3.4f && p.y < 3.2f ? ZONE_IN : ZONE_OUT; }
 float level_ground(const Level *l, float x, float z, float feet, float step) { return stub_floor(x, z, feet + step); }

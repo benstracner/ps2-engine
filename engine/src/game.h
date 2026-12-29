@@ -4,7 +4,7 @@
 #include "level_api.h"
 
 // sticks in -1..1: lx right+, ly forward+, rx look right+, ry look up+
-typedef struct { float lx, ly, rx, ry; int run; } Input;       // run = Circle
+typedef struct { float lx, ly, rx, ry; int run, lock; } Input;       // run = Circle held; lock = R3, only in the frame it is pressed
 
 typedef struct { Vec3 pos; float yaw, pitch; } Camera;
 
@@ -16,7 +16,7 @@ typedef struct { const DynVert *verts; const u16 *idx; int nverts, ntris, tex, f
 #define DYN_ADD      2         // additive, no depth write (specular / rim layer)
 #define DYN_MUL      4         // darkens what is behind it by vertex alpha, no depth write (shadow)
 #define DYN_TWOSIDED 8
-#define GAME_MAX_MESHES 8
+#define GAME_MAX_MESHES 10
 
 typedef struct Game Game;
 
@@ -29,4 +29,5 @@ typedef struct { const char *name; } GameTex;
 int   game_textures(const GameTex **out);
 
 void  game_place(Game *g, Vec3 pos, float yaw);                    // teleport: feet at pos, camera settled behind
+int   game_target(const Game *g, Vec3 *at);                        // locked on? then the point to mark
 Vec3  game_player(const Game *g, float *yaw, float *speed);        // feet position; yaw and speed may be NULL

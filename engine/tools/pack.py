@@ -20,8 +20,8 @@ SIZE, LEVELS = 128, 5
 FPIX = 400.0                          # focal length in pixels (mean of x and y), for the mip level constant
 MF = dict(blend=1, cutout=2, twosided=4, add=8, mul=16, water=32, floor=64, scroll_water=128, scroll_cloud=256, scroll_mist=512, flicker=1024)
 PASSBIT = dict(main=1, lake_mirror=2, floor_mirror=4)
-SECT = 'mat group batch list0 list1 list2 tex portal zonebox floor box cyl grid probe shaft fire view hf vif texdata'.split()
-VERSION = 2
+SECT = 'mat group batch list0 list1 list2 tex portal zonebox floor box cyl grid probe shaft fire view hf prop vif texdata'.split()
+VERSION = 3
 
 # ------------------------------------------------------------------------------------------------ textures
 def srgb2lin(c): return np.power(np.clip(c, 0, 1), 2.2)
@@ -300,6 +300,7 @@ class Packer:
         S['fire'] = np.array([[*f['pos'], f['w'], f['h']] for f in fx.get('fires', [])], '<f4').reshape(-1, 5)
         sp = J['spawn']; views = J.get('views') or [dict(name='spawn', pos=[sp['pos'][0], sp['pos'][1] + 1.65, sp['pos'][2]], yaw=sp['yaw'], pitch=0.0)]
         S['view'] = A([('n', 'S16'), ('a', '<f4', 5)], [(v['name'].encode()[:15], [*v['pos'], v['yaw'], v['pitch']]) for v in views])
+        kinds = {'dummy': 1}; S['prop'] = A([('a', '<f4', 4), ('k', '<u4')], [([*p['pos'], p.get('yaw', 0.0)], kinds[p['kind']]) for p in J.get('props', [])])
         hf = col.get('heightfield') or dict(x0=-1e4, z0=-1e4, cell=2e4, nx=2, nz=2); S['hf'] = Z['HF'].astype('<f4') if 'HF' in Z else np.full((2, 2), -1e4, '<f4')
         S['vif'] = np.frombuffer(bytes(self.vif), np.uint8).reshape(-1, 16); S['texdata'] = np.frombuffer(tdat, np.uint8)
         fl = [i for i, m in enumerate(J['materials']) if 'floor' in m['flags']]; ft = np.isin(Z['TM'], fl)

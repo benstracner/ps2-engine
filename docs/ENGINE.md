@@ -68,6 +68,7 @@ engine/                   --> engine/build/lakehouse.elf (and build/host, the PC
   SH L1 per colour channel, order `r0 rx ry rz g0 ... bz`, already convolved so that E(n) = c0 + dot(c.xyz, n), **without**
   the direct sun; then sun visibility 0..1. Index = ((ix*ny)+iy)*nz+iz. Bad probes (inside walls) are filled from neighbours.
 - `fx`: `shafts` (8 corners each: 4 at the glass, 4 at the end), `fires` `{pos, w, h}`
+- `props`: things the game places, `{kind, pos, yaw}`; the only kind so far is `dummy` (`engine/src/dummy.c`)
 - `exposure {in, out}`: the exposure each zone was graded with (for matching the character)
 
 ### Runtime contract

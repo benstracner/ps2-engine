@@ -303,12 +303,14 @@ views = [look('jetty_sun', (-12, 2.4, -95.0), (-12 - 40 * 0.39, 2.9, -95 + 40 * 
          look('room_bookshelf', lw(2.4, 1.6, -2.2), lw(-1.2, 1.15, 2.4)), look('doorway_out', lw(2.6, 1.62, -2.5), (-6.5, 1.7, -75)), look('cabin_lake', gr(19, -125, 2.6), (1.0, 2.6, -100)), look('door_in', lw(2.75, 1.5, -5.6), lw(1.9, 1.15, 2.0)),
          look('cabin_from_jetty', (-12, 2.4, -82), (2.0, 3.0, -106)), look('path_cabin', gr(-9.5, -96.5), (1.5, 3.3, -106)), look('porch', lw(2.7, 1.62, -4.9), (-9.5, 1.2, -82)), look('shore_east', gr(46, -98), (-10, 2.6, -92)), look('jetty_back', (-12, 2.4, -68), (-3, 3.4, -106)),
          look('forest_edge', gr(-40, -150), (0, 3.0, -95))]
+# two training dummies in the clearing between jetty and cabin, facing the jetty
+props = [dict(kind='dummy', pos=[round(x, 3), round(float(H(x, z)), 3), round(z, 3)], yaw=round(math.atan2(jx - x, J['z0'] - z), 3)) for x, z in ((-9.0, -102.3), (-5.2, -102.0))]
 D = dict(name='lakehouse', materials=MATL, textures=texinfo, spawn=dict(pos=[jx, J['y'], J['z0'] + 3.0], yaw=round(math.atan2(SUN[0], SUN[2]) + 0.05, 4)), sun=dict(dir=SUN.tolist(), color=SUN_COL.tolist(), energy=SUN_E),
          lake=dict(zip(('x0', 'z0', 'x1', 'z1'), [float(q) for q in (m['P'][cls == 'water'][:, 0].min(), m['P'][cls == 'water'][:, 2].min(), m['P'][cls == 'water'][:, 0].max(), m['P'][cls == 'water'][:, 2].max())])),
          zones={'in': dict(boxes=[lb(X0, -0.05, Z0, X1, HT, Z1), lb(DOOR[0], -0.05, -ZO, DOOR[1], DOOR[2], Z0)], gain=1.0, max_view_dist=FAR_IN, view_center=list(ROOM_C)), 'out': dict(gain=1.0)},
          portals=[dict(name=p['name'], corners=[[round(float(c), 4) for c in q] for q in (p['o'], p['o'] + p['u'], p['o'] + p['u'] + p['v'], p['o'] + p['v'])], outward=[float(q) for q in p['n']]) for p in S['portals']],
          collision=dict(heightfield=hfm, floors=[{k: (v if k == 'axis' else round(float(v), 4)) for k, v in f.items()} for f in floors], boxes=boxes, cylinders=cyl, bounds=list(BD), min_ground=-0.25),
-         probes=[{k: v for k, v in r.items() if k != 'bad'} for r in S['regions']], fx=dict(shafts=shafts, fires=fires), exposure={'in': EXPOSURE_IN, 'out': EXPOSURE_OUT}, views=views,
+         probes=[{k: v for k, v in r.items() if k != 'bad'} for r in S['regions']], fx=dict(shafts=shafts, fires=fires), props=props, exposure={'in': EXPOSURE_IN, 'out': EXPOSURE_OUT}, views=views,
          floor_plane=dict(y=FLOOR_Y, x0=CX - X1, z0=CZ - Z1, x1=CX + X1, z1=CZ + Z1), cabin=dict(center=[CX, FLOOR_Y, CZ], rotation_deg=180))
 save_atomic(os.path.join(B, 'scene.npz'), lambda p: np.savez(p, P=P, UV=U, C=C, T=TT, TM=TM, TO=TO, TEX=TEX, HF=HF.astype('f4'), PR=PR.astype('f4')))
 save_atomic(os.path.join(B, 'level.json'), lambda p: json.dump(D, open(p, 'w'), default=float))

@@ -72,7 +72,7 @@ static void read_input(Input *in, u16 *pressed)
     if (btn & PAD_DOWN) in->ly = -1;
     if (btn & PAD_LEFT) in->lx = -1;
     if (btn & PAD_RIGHT) in->lx = 1;
-    in->run = (btn & PAD_CIRCLE) != 0;
+    in->run = (btn & PAD_CIRCLE) != 0; in->lock = (*pressed & PAD_R3) != 0;
 }
 
 // ------------------------------------------------------------------ GS, VIF1, VU1

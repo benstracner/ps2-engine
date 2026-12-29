@@ -1,6 +1,6 @@
 # EE timing test of the player and character. source env.sh first; make, then tools/pcsx2/ps2test.sh build/chr_ee.elf outdir 25
 EE_BIN = build/chr_ee.elf
-EE_OBJS = build/main.o build/stub_level.o build/game.o build/character.o
+EE_OBJS = build/main.o build/stub_level.o build/game.o build/character.o build/dummy.o
 EE_LIBS = -lm
 EE_INCS = -I../../../src
 EE_OPTFLAGS = -O3 -ffast-math

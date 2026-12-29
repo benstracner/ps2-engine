@@ -117,15 +117,35 @@ static void skin_matrices(Chr *c)
     }
 }
 
+// Weights of the clips that walk another way than forwards. Between two neighbouring directions both play; the hips turn one way for
+// going forwards and the other way for going back, and change over well past the side so that circling does not flicker.
+static float directions(Chr *c, float dir, float dt)
+{
+#define DW(x) t[(x) - CHR_NGAIT]
+    float t[CHR_NCLIPS - CHR_NGAIT] = { 0 }, sum = 0, a = fm_abs(dir) * (4 / PI_F); const int l = dir > 0;       // a: 0 ahead, 2 to the side, 4 back
+    c->back = c->back ? a > 1.55f : a > 2.45f;
+    if (c->back) {
+        if (a > 3) { DW(CLIP_BACK) = fm_min(a - 3, 1); DW(l ? CLIP_BACK_L : CLIP_BACK_R) = fm_max(4 - a, 0); }
+        else { const float s = fm_min(3 - a, 1); DW(l ? CLIP_BSIDE_L : CLIP_BSIDE_R) = s; DW(l ? CLIP_BACK_L : CLIP_BACK_R) = 1 - s; }
+    } else if (a > 1) { const float s = fm_min(a - 1, 1); DW(l ? CLIP_SIDE_L : CLIP_SIDE_R) = s; DW(l ? CLIP_FWD_L : CLIP_FWD_R) = 1 - s; }
+    else DW(l ? CLIP_FWD_L : CLIP_FWD_R) = a;
+    const float e = c->spd < 0.08f ? 1 : fm_ease(9 * dt);
+    for (int i = 0; i < CHR_NCLIPS - CHR_NGAIT; i++) { c->dw[i] += (t[i] - c->dw[i]) * e; if (c->dw[i] < 0.004f) c->dw[i] = 0; sum += c->dw[i]; }
+    return fm_min(sum, 1);
+#undef DW
+}
+
 void chr_update(Chr *c, const ChrMove *m, float dt)
 {
     c->mv = *m;
     // ---- which two clips, and how far along
     c->spd += fm_max((m->speed - c->spd) * fm_ease(12 * dt), -12 * dt);          // no faster than the player brakes: a wall stops them at once
     if (m->speed == 0 && c->spd < 0.02f) c->spd = 0;
-    int k = 0; while (k < CHR_NCLIPS - 2 && c->spd >= CHR_CLIP[k + 1].speed) k++;
+    int k = 0; while (k < CHR_NGAIT - 2 && c->spd >= CHR_CLIP[k + 1].speed) k++;
     const ChrClip *A = &CHR_CLIP[k], *B = &CHR_CLIP[k + 1];
     float w = fm_clamp((c->spd - A->speed) / (B->speed - A->speed), 0, 1), stride = k ? A->stride + (B->stride - A->stride) * w : B->stride * (0.5f + 0.5f * w);
+    const float amp = k ? 1 : 0.5f + 0.5f * w, other = directions(c, m->dir, dt), ahead = 1 - other; int side = -1; float most = 0;
+    if (other > 0) { stride *= ahead; for (int i = 0; i < CHR_NCLIPS - CHR_NGAIT; i++) { stride += c->dw[i] * CHR_CLIP[CHR_NGAIT + i].stride * amp; if (c->dw[i] > most) { most = c->dw[i]; side = i; } } }
     if (k == 0) w = fm_smooth(w * 1.6f);                    // little shuffling between standing and walking
     int standing = k == 0 && w < 0.5f && m->speed < 0.30f;
     if (standing && c->spd < 0.05f) c->phase = c->foot[0].lock_z_rel < c->foot[1].lock_z_rel ? 0.60f : 0.10f;     // next start: the rear foot steps first
@@ -134,8 +154,10 @@ void chr_update(Chr *c, const ChrMove *m, float dt)
 
     Quat q[CHR_NBONES]; Vec3 pel = v3(0, 0, 0); memset(q, 0, sizeof(q));
     float ta = k ? c->phase * A->frames : c->idle / A->time * A->frames, tb = c->phase * B->frames;
-    if (w < 0.999f) add_clip(A, ta, 1 - w, q, &pel);
-    if (w > 0.001f) add_clip(B, tb, w, q, &pel);
+    const float wa = k ? (1 - w) * ahead : 1 - w, wb = w * ahead, wo = k ? 1 : w;
+    if (wa > 0.001f) add_clip(A, ta, wa, q, &pel);
+    if (wb > 0.001f) add_clip(B, tb, wb, q, &pel);
+    if (other > 0) for (int i = 0; i < CHR_NCLIPS - CHR_NGAIT; i++) if (c->dw[i] * wo > 0.001f) add_clip(&CHR_CLIP[CHR_NGAIT + i], c->phase * CHR_CLIP[CHR_NGAIT + i].frames, c->dw[i] * wo, q, &pel);
 
     // ---- springs: lean into turns, pitch with acceleration, chest and head lead the turn, with a little overshoot
     float ln = fm_clamp(m->turn * m->speed * 0.022f, -0.20f, 0.20f), pt = fm_clamp(m->accel * 0.020f, -0.13f, 0.15f), tw = fm_clamp(m->turn * 0.085f, -0.38f, 0.38f);
@@ -157,8 +179,9 @@ void chr_update(Chr *c, const ChrMove *m, float dt)
 
     // ---- feet: a planted foot keeps its contact point, heading and slope in the world until the clip lifts it
     const int lead = w > 0.5f || k == 0;                    // the idle clip never lifts a foot: starting and stopping go by the walk
-    const ChrClip *D = lead ? B : A; int fr = (int)(lead ? tb : ta); if (fr >= D->frames) fr = 0;
-    Vec3 fwd = v3(fm_sin(m->yaw), 0, fm_cos(m->yaw)), ank[2]; Quat fq[2]; float need = 0;
+    const ChrClip *D = lead ? B : A; int fr = (int)(lead ? tb : ta); if (other > 0.5f && side >= 0) { D = &CHR_CLIP[CHR_NGAIT + side]; fr = (int)(c->phase * D->frames); }
+    if (fr >= D->frames) fr = 0;
+    Vec3 fwd = v3(fm_sin(m->yaw), 0, fm_cos(m->yaw)), way = v3(fm_sin(m->yaw + m->dir), 0, fm_cos(m->yaw + m->dir)), ank[2]; Quat fq[2]; float need = 0;
     for (int s = 0; s < 2; s++) {
         // the pose is a blend of two frames: the foot is let go as soon as the second one lifts it
         Foot *f = &c->foot[s]; int kind = standing ? 2 : D->contact[fr][s] && D->contact[fr + 1 < D->frames ? fr + 1 : 0][s] ? D->contact[fr][s] : 0; const u8 *b = LEG[s]; Vec3 a0 = c->wp[b[2]], fdir;
@@ -200,7 +223,7 @@ void chr_update(Chr *c, const ChrMove *m, float dt)
         if (mode != f->mode) f->ease_y = fm_clamp(was_y - f->off.y, -0.30f, 0.30f);
         f->mode = mode; f->ease_y -= f->ease_y * fm_ease((f->ease_y < 0 ? 24 : 18) * dt);
         ank[s] = v3add(a0, f->off); ank[s].y += f->ease_y; f->ank = ank[s];
-        f->lock_z_rel = (ank[s].x - m->pos.x) * fwd.x + (ank[s].z - m->pos.z) * fwd.z;
+        f->lock_z_rel = (ank[s].x - m->pos.x) * way.x + (ank[s].z - m->pos.z) * way.z;
         // how far must the hips come down for this leg to reach?
         Vec3 h = c->wp[b[0]]; float dx = ank[s].x - h.x, dz = ank[s].z - h.z, L = (CHR_LEG0 + CHR_LEG1) * 0.992f, v = L * L - dx * dx - dz * dz;
         need = fm_max(need, h.y - (ank[s].y + (v > 0.09f ? fm_sqrt(v) : 0.3f)));

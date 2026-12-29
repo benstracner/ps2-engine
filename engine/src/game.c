@@ -1,5 +1,6 @@
 // Player controller and third-person camera. World queries only through level_api.h.
-#include "character.h"
+#include "dummy.h"
+#include "tune.h"
 
 #define WALK_SLOW   0.55f
 #define WALK_SPEED  1.8f
@@ -13,6 +14,8 @@
 #define PITCH_MIN  -1.05f             // looking down on the player
 #define PITCH_MAX   0.60f
 
+enum { ACT_MOVE, ACT_STRAFE };       // what the player is doing: walking freely, or around a target while facing it
+
 struct Game {
     const Level *l;
     Chr chr;
@@ -23,6 +26,9 @@ struct Game {
     float cyaw, cpitch, vyaw, vpitch, dist, want, hold, idle_look, shoulder, lift, ayaw, apitch, byaw, sref, sang; int alt, lost;
     Vec3 pivot, last, ideal, piv, anchor;            // lagged look-at point; player, camera goal, look-at point and anchor of the last frame
     Vec3 trail[8]; int ntrail;        // points that lead the camera back to the player once something is in between
+    int act; float dir;               // dir: the way the player moves, relative to yaw. 0 unless strafing
+    Target tg[MAX_TARGETS]; int ntg, lock, armed, was; float blind, at;       // lock: index of the target, -1 = none; armed: the stick may switch
+                                      // was, at: target of the last step and the direction it was in
     float moved;                      // speed over the ground: less than speed while pushing against something. Drives the legs
 };
 static Game G;
@@ -35,6 +41,36 @@ static float cast(const Level *l, Vec3 a, Vec3 b, float r, Vec3 *end)       // m
     d = v3scale(d, 1 / len); float t = level_raycast(l, a, d, len, r);
     if (t < len) t = fm_max(t - 0.01f, 0);
     *end = v3add(a, v3scale(d, t)); return t;
+}
+
+// ------------------------------------------------------------------ lock-on
+static Vec3 aim(const Game *g, int i) { return v3(g->tg[i].pos.x, g->tg[i].pos.y + g->tg[i].aim, g->tg[i].pos.z); }
+static int clear_line(const Level *l, Vec3 a, Vec3 b)
+{ Vec3 d = v3sub(b, a); const float len = fm_sqrt(v3dot(d, d)); return len < 0.1f || level_raycast(l, a, v3scale(d, 1 / len), len, 0.05f) > len - 0.05f; }
+static float flat_dist(Vec3 a, Vec3 b) { return fm_sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z)); }
+
+// side 0: the target nearest to the middle of the view. 1 or -1: the next one to the right or left of the present one.
+static int pick(const Game *g, int side)
+{
+    const Vec3 eye = v3add(vis_pos(g), v3(0, 1.45f, 0)), c = g->cam.pos; int best = -1; float score = 1e9f; const Vec3 cur = side ? aim(g, g->lock) : c; const float a0 = side ? fm_atan2(cur.x - c.x, cur.z - c.z) : g->cam.yaw;
+    for (int i = 0; i < g->ntg; i++) {
+        const Vec3 t = aim(g, i); const float dist = flat_dist(t, g->pos), a = fm_wrap(fm_atan2(t.x - c.x, t.z - c.z) - a0);         // to the right the angle falls
+        if ((side && i == g->lock) || dist > LOCK_RANGE || (side ? -a * side < 0.01f : fm_abs(a) > LOCK_CONE)) continue;
+        const float s = fm_abs(a) + 0.025f * dist; if (s >= score || !clear_line(g->l, eye, t) || !clear_line(g->l, c, t)) continue;
+        score = s; best = i;
+    }
+    return best;
+}
+
+static void lock_on(Game *g, const Input *in, float dt)
+{
+    if (in->lock) { g->lock = g->lock >= 0 ? -1 : pick(g, 0); g->blind = 0; g->armed = 0; }
+    if (g->lock < 0) return;
+    const Vec3 t = aim(g, g->lock);
+    if (clear_line(g->l, v3add(vis_pos(g), v3(0, 1.45f, 0)), t)) g->blind = 0; else g->blind += dt;
+    if (g->blind > LOCK_BLIND || flat_dist(t, g->pos) > LOCK_KEEP) { g->lock = -1; return; }
+    if (fm_abs(in->rx) < FLICK_OFF) g->armed = 1;
+    else if (g->armed && fm_abs(in->rx) > FLICK_ON) { const int n = pick(g, in->rx > 0 ? 1 : -1); if (n >= 0) { g->lock = n; g->blind = 0; } g->armed = 0; }
 }
 
 // ------------------------------------------------------------------ camera
@@ -73,16 +109,23 @@ static void camera(Game *g, const Input *in, float dt, int cut)
     // look: squared response, a little inertia. Stick right turns the view right (yaw falls), stick up looks up.
     float rx = in->rx * (0.35f + 0.65f * fm_abs(in->rx)), ry = in->ry * (0.35f + 0.65f * fm_abs(in->ry)), k = fm_ease(16 * dt);
     float ldt = fm_min(dt, 1 / 30.0f);                   // the view does not swing further because one frame was late
-    g->vyaw += (rx * 2.7f - g->vyaw) * k; g->vpitch += (ry * 1.7f - g->vpitch) * k;
-    g->cyaw -= g->vyaw * ldt; g->cpitch += g->vpitch * ldt;
-    int looking = fm_abs(in->rx) + fm_abs(in->ry) > 0.05f;
-    g->idle_look = looking ? 0 : g->idle_look + dt;
+    const int locked = g->lock >= 0, looking = !locked && fm_abs(in->rx) + fm_abs(in->ry) > 0.05f;
+    if (locked) {                                        // swing to the target; close to it, its direction means little
+        const Vec3 t = aim(g, g->lock); const float dx = t.x - g->piv.x, dz = t.z - g->piv.z, h = fm_sqrt(dx * dx + dz * dz), near = fm_smooth((h - 0.3f) * 0.8f);
+        const float a = fm_clamp(fm_wrap(fm_atan2(dx, dz) - g->cyaw) * fm_ease(LOCK_CAM_TURN * ldt) * near, -LOCK_CAM_MAX * ldt, LOCK_CAM_MAX * ldt);
+        const float tilt = fm_clamp(fm_atan2(t.y - g->piv.y, fm_max(h, 1.2f)) - LOCK_CAM_TILT, -0.45f, 0.25f), b = (tilt - g->cpitch) * fm_ease(4 * ldt);
+        g->cyaw += a; g->cpitch += b; g->vyaw = -a / ldt; g->vpitch = b / ldt;
+    } else {
+        g->vyaw += (rx * 2.7f - g->vyaw) * k; g->vpitch += (ry * 1.7f - g->vpitch) * k;
+        g->cyaw -= g->vyaw * ldt; g->cpitch += g->vpitch * ldt;
+    }
+    g->idle_look = looking || locked ? 0 : g->idle_look + dt;
     if (g->speed > 0.3f && g->idle_look > 0.6f) {        // drift behind the player; none when walking at the camera
         float d = fm_wrap(g->yaw - g->cyaw), in01 = fm_smooth((g->idle_look - 0.6f) * 1.2f);
         g->cyaw += fm_sin(d) * in01 * (0.35f + 0.13f * g->speed) * ldt;
         g->cpitch += (-0.20f - g->cpitch) * in01 * fm_ease(0.55f * dt);
     }
-    if (g->speed > 0.3f && !looking && g->alt) g->cyaw += fm_clamp(fm_wrap(g->byaw - g->cyaw), -1, 1) * 1.2f * ldt;      // follow a detour
+    if (g->speed > 0.3f && !looking && !locked && g->alt) g->cyaw += fm_clamp(fm_wrap(g->byaw - g->cyaw), -1, 1) * 1.2f * ldt;      // follow a detour
     g->cyaw = fm_wrap(g->cyaw); g->cpitch = fm_clamp(g->cpitch, PITCH_MIN, PITCH_MAX);
 
     float sy = fm_sin(g->cyaw), cy = fm_cos(g->cyaw), sp = fm_sin(g->cpitch), cp = fm_cos(g->cpitch);
@@ -91,8 +134,8 @@ static void camera(Game *g, const Input *in, float dt, int cut)
     g->want += (want - g->want) * fm_ease(2.2f * dt);
 
     // look-at point: trails the player a little, rises and moves over the right shoulder as the camera comes close
-    float near = 1 - fm_smooth((g->dist - 0.8f) * 0.8f);
-    g->shoulder += (near - g->shoulder) * fm_ease(6 * dt);
+    float near = fm_max(1 - fm_smooth((g->dist - 0.8f) * 0.8f), locked ? LOCK_CAM_SIDE / 0.30f : 0);
+    g->shoulder += (near - g->shoulder) * fm_ease((locked ? 3 : 6) * dt);
     float kh = fm_ease(9 * dt), kv = fm_ease(6 * dt);
     g->pivot.x += (p.x - g->pivot.x) * kh; g->pivot.z += (p.z - g->pivot.z) * kh; g->pivot.y += (p.y - g->pivot.y) * kv;
     Vec3 anchor = v3(p.x, p.y + 1.25f, p.z), piv;        // the anchor is inside the player's own free capsule
@@ -161,9 +204,27 @@ static void move(Game *g, const Input *in, float dt)
     // the stick is relative to the view, but a view that turns by itself does not bend the path while the stick is held
     if (mag < 0.2f || fm_abs(fm_wrap(ang - g->sang)) > 0.35f) { g->sref = g->ayaw; g->sang = ang; }
     g->sref += fm_wrap(g->ayaw - g->sref) * fm_ease(0.8f * dt);
-    float target = 0, sy = fm_sin(g->cyaw + g->sref), cy = fm_cos(g->cyaw + g->sref), diff = 0, want_turn = 0;
+    float view = g->cyaw + g->sref, target = 0, diff = 0, want_turn = 0, head = g->yaw + g->dir; const float v0 = g->speed;
     if (mag > 1) mag = 1;
-    if (mag > 0.06f) {
+    g->act = g->lock >= 0 && !(in->run && mag > 0.3f) ? ACT_STRAFE : ACT_MOVE;
+    const float at = g->lock >= 0 ? fm_atan2(g->tg[g->lock].pos.x - g->pos.x, g->tg[g->lock].pos.z - g->pos.z) : 0;
+    if (g->lock >= 0) view += fm_clamp(fm_wrap(at - view), -0.8f, 0.8f);         // around the target, not around where the camera points just now
+    float sy = fm_sin(view), cy = fm_cos(view);
+    if (g->act == ACT_STRAFE) {                          // face the target; the way of moving is free of the way of facing
+        float tx = 0, tz = 0;
+        if (mag > 0.06f) {
+            const float dx = (-cy * mx + sy * mz), dz = (sy * mx + cy * mz), n = 1 / fm_sqrt(dx * dx + dz * dz), c = fm_cos(fm_atan2(dx, dz) - at);
+            const float top = STRAFE_SIDE + c * (c > 0 ? STRAFE_FWD - STRAFE_SIDE : STRAFE_SIDE - STRAFE_BACK);
+            target = WALK_SLOW + (top - WALK_SLOW) * fm_smooth((mag - 0.06f) / 0.86f); tx = dx * n * target; tz = dz * n * target;
+        }
+        // going round the target turns the whole movement with it: without this one lags behind and drifts outwards
+        const float swing = g->was == g->lock ? fm_clamp(fm_wrap(at - g->at), -4 * dt, 4 * dt) : 0; head += swing;
+        float vx = g->speed * fm_sin(head), vz = g->speed * fm_cos(head); const float ex = tx - vx, ez = tz - vz, e = fm_sqrt(ex * ex + ez * ez);
+        if (e > 1e-5f) { const float s = fm_min(e * fm_ease(9 * dt), 11 * dt) / e; vx += ex * s; vz += ez * s; }
+        g->speed = fm_sqrt(vx * vx + vz * vz); if (g->speed < 0.02f && target == 0) g->speed = 0;
+        if (g->speed > 0.01f) head = fm_atan2(vx, vz);
+        if (flat_dist(g->tg[g->lock].pos, g->pos) > 0.35f) { diff = fm_wrap(at - g->yaw); want_turn = fm_clamp(diff * 9.0f + swing / dt, -7.5f, 7.5f); }
+    } else if (mag > 0.06f) {
         float dx = -cy * mx + sy * mz, dz = sy * mx + cy * mz;          // right * mx + fwd * mz
         diff = fm_wrap(fm_atan2(dx, dz) - g->yaw);
         target = in->run && mag > 0.3f ? RUN_SPEED * fm_max(mag, 0.7f) : WALK_SLOW + (WALK_SPEED - WALK_SLOW) * fm_smooth((mag - 0.06f) / 0.86f);
@@ -171,19 +232,31 @@ static void move(Game *g, const Input *in, float dt)
         float maxt = g->speed > 2.5f ? 5.5f : 7.5f;
         want_turn = fm_clamp(diff * 9.0f, -maxt, maxt);
     }
+    g->was = g->act == ACT_STRAFE ? g->lock : -1; g->at = at;
     g->turn += (want_turn - g->turn) * fm_ease(18 * dt);
-    float dy = g->turn * dt; if (want_turn != 0 && fm_abs(dy) > fm_abs(diff) && dy * diff > 0) dy = diff;
+    float dy = g->turn * dt; if (want_turn != 0 && g->act == ACT_MOVE && fm_abs(dy) > fm_abs(diff) && dy * diff > 0) dy = diff;
+    if (g->act == ACT_MOVE) {
+        if (g->dir != 0) {                               // was strafing: bend the path round while the body turns after it
+            if (mag > 0.06f) head += fm_wrap(g->yaw + diff - head) * fm_ease(10 * dt);
+            g->dir = fm_wrap(head - g->yaw - dy); if (fm_abs(g->dir) < 0.02f) g->dir = 0;
+        }
+        float a = fm_clamp((target - g->speed) * 9.0f, -12.0f, 7.5f);
+        g->speed += a * dt; if (g->speed < 0.02f && target == 0) g->speed = 0;
+    } else g->dir = fm_wrap(head - g->yaw - dy);
+    if (g->speed == 0) g->dir = 0;
     g->yaw = fm_wrap(g->yaw + dy);
-    float a = fm_clamp((target - g->speed) * 9.0f, -12.0f, 7.5f), v0 = g->speed;
-    g->speed += a * dt; if (g->speed < 0.02f && target == 0) g->speed = 0;
 
     Vec3 p0 = g->pos; float moved = 0;
     if (g->speed > 0) {
-        float s = fm_sin(g->yaw), c = fm_cos(g->yaw), d = g->speed * dt;
+        float s = fm_sin(g->yaw + g->dir), c = fm_cos(g->yaw + g->dir), d = g->speed * dt;
         // too steep ahead (banks, cliffs): do not climb. Ramps for steps stay well under this.
         float ahead = level_ground(l, p0.x + s * (d + 0.25f), p0.z + c * (d + 0.25f), p0.y, STEP_UP) - p0.y;
         if (ahead > 0.40f + d) d = 0;
         g->pos.x += s * d; g->pos.z += c * d;
+        for (int i = 0; i < g->ntg; i++) {               // targets are solid; the level has the last word
+            const float ox = g->pos.x - g->tg[i].pos.x, oz = g->pos.z - g->tg[i].pos.z, r = fm_sqrt(ox * ox + oz * oz), min = g->tg[i].r + P_RADIUS;
+            if (r < min && r > 1e-4f && fm_abs(g->pos.y - g->tg[i].pos.y) < P_HEIGHT) { g->pos.x += ox * (min / r - 1); g->pos.z += oz * (min / r - 1); }
+        }
         level_collide(l, &g->pos, P_RADIUS, P_HEIGHT);
         float mvx = g->pos.x - p0.x, mvz = g->pos.z - p0.z, real = fm_sqrt(mvx * mvx + mvz * mvz) / dt;
         if (real < g->speed) g->speed += (fm_max(real, 0.0f) - g->speed) * fm_ease(12 * dt);          // walking into a wall slows down
@@ -203,12 +276,13 @@ static void move(Game *g, const Input *in, float dt)
     g->step_off = fm_clamp(g->step_off, -0.45f, 0.45f); g->step_off -= g->step_off * fm_ease(11 * dt);
 }
 
-static ChrMove chr_move(const Game *g) { return (ChrMove){ vis_pos(g), g->yaw, g->moved, g->turn, g->accel }; }
+static ChrMove chr_move(const Game *g) { return (ChrMove){ vis_pos(g), g->yaw, g->moved, g->turn, g->dir == 0 ? g->accel : g->accel * fm_cos(g->dir), g->dir }; }
 
 void game_place(Game *g, Vec3 pos, float yaw)
 {
     const Level *l = g->l;
-    memset(g, 0, sizeof(*g)); g->l = l;
+    Target tg[MAX_TARGETS]; const int n = g->ntg; memcpy(tg, g->tg, sizeof(tg));
+    memset(g, 0, sizeof(*g)); g->l = l; memcpy(g->tg, tg, sizeof(tg)); g->ntg = n; g->lock = g->was = -1;
     g->pos = pos; g->pos.y = level_ground(l, pos.x, pos.z, pos.y + 0.1f, STEP_UP); g->yaw = g->cyaw = yaw; g->cpitch = -0.20f;
     g->pivot = g->pos; g->idle_look = 10;
     g->dist = g->want = level_zone(l, v3(pos.x, g->pos.y + 1, pos.z)) == ZONE_IN ? CAM_IN : CAM_OUT;
@@ -216,18 +290,20 @@ void game_place(Game *g, Vec3 pos, float yaw)
     Input none = { 0 }; g->last = vis_pos(g); camera(g, &none, 1 / 60.0f, 1);
 }
 
-Game *game_create(const Level *l) { G.l = l; float yaw; Vec3 p = level_spawn(l, &yaw); game_place(&G, p, yaw); return &G; }
+Game *game_create(const Level *l) { G.l = l; G.ntg = dummy_build(l, G.tg, MAX_TARGETS); float yaw; Vec3 p = level_spawn(l, &yaw); game_place(&G, p, yaw); return &G; }
 
 void game_update(Game *g, const Input *in, float dt)
 {
     if (dt <= 0) return;
     if (dt > 1 / 12.0f) dt = 1 / 12.0f;
+    lock_on(g, in, dt);
     int n = dt > 0.034f ? 2 : 1;                         // long frames: move in two steps so nothing is jumped over
     for (int i = 0; i < n; i++) move(g, in, dt / n);
     ChrMove m = chr_move(g); chr_update(&g->chr, &m, dt);
     camera(g, in, dt, 0);
 }
 
+int game_target(const Game *g, Vec3 *at) { if (g->lock < 0) return 0; *at = aim(g, g->lock); return 1; }
 const Camera *game_camera(const Game *g) { return &g->cam; }
 Vec3 game_player(const Game *g, float *yaw, float *speed) { if (yaw) *yaw = g->yaw; if (speed) *speed = g->speed; return g->pos; }
 
@@ -236,6 +312,8 @@ int game_meshes(Game *g, const DynMesh **out)
     // fade the figure out when the camera is almost inside it
     Vec3 p = vis_pos(g), c = g->cam.pos; float y = fm_clamp(c.y, p.y + 0.4f, p.y + 1.6f);
     Vec3 d = v3(c.x - p.x, c.y - y, c.z - p.z); float r = fm_sqrt(v3dot(d, d));
-    return chr_meshes(&g->chr, c, fm_clamp((r - 0.62f) * (1 / 0.30f), 0, 1), out);
+    static DynMesh all[GAME_MAX_MESHES]; const DynMesh *m; int n = chr_meshes(&g->chr, c, fm_clamp((r - 0.62f) * (1 / 0.30f), 0, 1), &m);
+    memcpy(all, m, n * sizeof(*m)); *out = all; return n + dummy_meshes(&g->cam, CHR_NPAGES, all + n);
 }
-int game_textures(const GameTex **out) { return chr_textures(out); }
+int game_textures(const GameTex **out)
+{ static GameTex t[CHR_NPAGES + 1]; const GameTex *c; const int n = chr_textures(&c); memcpy(t, c, n * sizeof(*c)); t[n].name = "dummy"; *out = t; return n + 1; }

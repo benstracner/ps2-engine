@@ -4,10 +4,11 @@
 #pragma clang diagnostic ignored "-Wunused-const-variable"
 #include "walk.h"
 #include "stub_level.h"
+#include "../../src/dummy.h"
 static Chr *chr_of(Game *g) { return &((struct GameView *)g)->chr; }
 
 // ------------------------------------------------------------------ rasteriser
-static int W, H; static float *zb, *fb; static u8 tex[2][128 * 128 * 4]; static Camera cam; static float foc;
+static int W, H; static float *zb, *fb; static u8 tex[3][128 * 128 * 4]; static Camera cam; static float foc;
 typedef struct { float x, y, z, a[6]; } RV;                  // view space; u v r g b a
 static void view_begin(int w, int h, Camera c, float fovy)
 {
@@ -106,8 +107,28 @@ static void motion(const char *name, Input in, float period, float side_yaw)
     }
     sheet_end(name);
 }
+// Walking around a target: one row per way of holding the stick, seen from a fixed side of the player.
+static Game *facing(float dist) { stub_nprop = 1; stub_prop[0] = (Prop){ 0, 0, dist, PI_F, PROP_DUMMY }; Game *g = fresh(v3(0, 0, 0), 0); run(g, (Input){ .lock = 0 }, 0.2f); game_update(g, &(Input){ .lock = 1 }, 1 / 60.0f); return g; }
+static void strafes(void)
+{
+    static const float ST[8][2] = { { 1, 0 }, { -1, 0 }, { 0, -1 }, { 0.7f, 0.7f }, { -0.7f, 0.7f }, { 0.7f, -0.7f }, { -0.7f, -0.7f }, { 0, 1 } };
+    for (int part = 0; part < 2; part++) {
+        sheet_begin(8, 4, 200, 300);
+        for (int r = 0; r < 4; r++) {
+            Game *g = facing(6); const Input in = { ST[part * 4 + r][0], ST[part * 4 + r][1] }; run(g, in, 1.2f);
+            for (int i = 0; i < 8; i++) { const Vec3 p = game_player(g, 0, 0); float yaw; game_player(g, &yaw, 0); shot(g, look(v3(p.x, p.y + 0.92f, p.z), yaw + 2.6f, -0.12f, 4.2f), 200, 300, 0.50f, i, r); run(g, in, 0.8f / 8); }
+        }
+        sheet_end(part ? "strafe_diagonal" : "strafe_straight");
+    }
+    // the player's own view: locking on, circling, coming close, running round, letting go
+    static const struct { Input in; float t; } V[12] = { { { 0 }, 0.6f }, { { 1, 0 }, 0.8f }, { { 1, 0 }, 0.8f }, { { 1, 0 }, 0.8f }, { { 0, 1 }, 1.2f }, { { 0, 1 }, 1.2f }, { { -1, 0 }, 1.0f }, { { 0, -1 }, 1.5f }, { { -1, 0, 0, 0, 1 }, 0.5f }, { { -1, 0, 0, 0, 1 }, 0.7f }, { { -1, 0 }, 0.5f }, { { 0 }, 1 } };
+    Game *g = facing(6); sheet_begin(4, 3, 320, 224); for (int i = 0; i < 12; i++) { run(g, V[i].in, V[i].t); game_shot(g, 320, 224, i % 4, i / 4); } sheet_end("camera_lock");
+    sheet_begin(4, 1, 300, 420); for (int i = 0; i < 4; i++) { Vec3 at = v3(0, 0.95f, 6); Camera c = look(at, i * 1.5708f + 0.5f, -0.1f, 4.6f); view_begin(300, 420, c, 0.50f); draw_level(); DynMesh m[2]; const int n = dummy_meshes(&c, 2, m); draw_meshes(m, n); cell(i, 0); } sheet_end("dummy");
+    stub_nprop = 0;
+}
 static void sheets(void)
 {
+    strafes();
     Input none = { 0 }, walk = { 0, 1, 0, 0, 0 }, go = { 0, 1, 0, 0, 1 }, slow = { 0, 0.35f, 0, 0, 0 }; Game *g = fresh(v3(0, 0, 8), 0); run(g, none, 1);
     sheet_begin(6, 2, 250, 420);
     for (int i = 0; i < 12; i++) { stub_indoor_light = i >= 6; run(g, none, 1.5f); shot(g, look(v3(0, 0.92f, 8), (i % 6) * 1.0472f + 0.35f, -0.08f, 4.2f), 250, 420, 0.50f, i % 6, i / 6); }
@@ -204,7 +225,7 @@ static int checks(void)
 }
 int main(int c, char **v)
 {
-    for (int i = 0; i < 2; i++) { char p[64]; snprintf(p, 64, "build/tex%d.raw", i); FILE *f = fopen(p, "rb"); if (f) { if (fread(tex[i], 1, 65536, f) != 65536) puts("short texture"); fclose(f); } }
+    for (int i = 0; i < 3; i++) { char p[64]; snprintf(p, 64, "build/tex%d.raw", i); FILE *f = fopen(p, "rb"); if (f) { if (fread(tex[i], 1, 65536, f) != 65536) puts("short texture"); fclose(f); } }
     if (c > 2 && !strcmp(v[1], "sheets")) { outdir = v[2]; sheets(); return 0; }
     if (c > 2 && !strcmp(v[1], "seed")) { verbose = c > 3 ? atoi(v[3]) : 1; Walk w = walk(start(), 0, atoi(v[2]), 300, inside, pick, 0); printf("%d jumps, worst %.2f, hidden %.1f%%, off %d, behind %d of %d\n", w.pops, w.jump, w.hid * 100, w.off, w.occl, w.frames); return 0; }
     return checks() != 0;

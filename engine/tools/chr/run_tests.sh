@@ -3,11 +3,11 @@
 # The walk is repeated in the lakehouse when its level.bin is there.
 #   run_tests.sh outdir [checks|sheets]
 out=${1:?outdir}; what=${2:-all}; mkdir -p "$out"; out=$(cd "$out" && pwd); cd "$(dirname "$0")"; py=../../../.venv/bin/python; mkdir -p build
-cc -std=gnu11 -O2 -g -Wall -Wno-misleading-indentation -o build/test test.c stub_level.c ../../src/game.c ../../src/character.c -lm || exit 2
-lv=../../../levels/lakehouse/data/level.bin; cc -std=gnu11 -O2 -g -Wall -Wno-misleading-indentation -o build/test_level test_level.c ../../src/level.c ../../src/game.c ../../src/character.c -lm || exit 2
+cc -std=gnu11 -O2 -g -Wall -Wno-misleading-indentation -o build/test test.c stub_level.c ../../src/game.c ../../src/character.c ../../src/dummy.c -lm || exit 2
+lv=../../../levels/lakehouse/data/level.bin; cc -std=gnu11 -O2 -g -Wall -Wno-misleading-indentation -o build/test_level test_level.c ../../src/level.c ../../src/game.c ../../src/character.c ../../src/dummy.c -lm || exit 2
 "$py" -c "
 from PIL import Image
-for i, n in enumerate(('chr_body', 'chr_head')): open('build/tex%d.raw' % i, 'wb').write(Image.open('out/' + n + '.png').tobytes())"
+for i, n in enumerate(('chr_body', 'chr_head', 'dummy')): open('build/tex%d.raw' % i, 'wb').write(Image.open('out/' + n + '.png').tobytes())"
 ok=0
 [ $what = sheets ] || { ./build/test checks || ok=1; [ ! -f $lv ] || { echo "      the walk in $lv"; ./build/test_level $lv || ok=1; }; }
 [ $what = checks ] || { ./build/test sheets "$out" && "$py" - "$out" <<'P'
