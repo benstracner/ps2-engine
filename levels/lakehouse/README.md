@@ -1,6 +1,6 @@
 # Lakehouse level
 
-The study from `interior/` as a cabin on the shore of `lake/`: one continuous place under one low evening sun, with one
+A study in a cabin on the shore of a lake: one continuous place under one low evening sun, with one
 light bake for the room, the house, the jetty and the shore. World coordinates are those of the lake. The room is turned
 by 180 degrees and stands at x = 4, z = -108 with its floor at y = 2.06.
 
@@ -37,7 +37,7 @@ a few shared coarse pages (`*_far_*`). The room is not drawn from more than 17 m
 
 ## Texture sources
 
-No new downloads: all photographs are copies of files already in `interior/` and `lake/`, from Poly Haven, licence CC0.
+All photographs are from Poly Haven, licence CC0.
 The page of each is `https://polyhaven.com/a/<name>`.
 
 - `aerial_rocks_02`: https://polyhaven.com/a/aerial_rocks_02

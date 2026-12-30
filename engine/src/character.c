@@ -299,7 +299,7 @@ static DynVert vtx[CHR_NVERTS] __attribute__((aligned(64))), rimv[CHR_NVERTS] __
 static u16 rimi[CHR_NTRIS * 3], shi[SHD_T * 3], bli[3 * BLOB_T * 3];
 static DynMesh mesh[GAME_MAX_MESHES];
 
-// Tonemap table: the bake's filmic curve and gamma (grade() in lake/tools/compose.py), indexed by the float's own exponent
+// Tonemap table: the bake's filmic curve and gamma (grade() in levels/lakehouse/tools/common.py), indexed by the float's own exponent
 // and top mantissa bits: 64 steps per octave from 2^-9 to 2^4.
 #define TONE_LO (118 << 6)
 #define TONE_N (13 << 6)

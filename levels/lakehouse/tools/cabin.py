@@ -2,7 +2,7 @@
 """The cabin (study inside, stone and timber outside, porch, steps, chimney) and the jetty, as lightmapped faces.
 
 Every surface is a parallelogram ("face") owning a lightmap chart, optionally trimmed by a convex polygon in its own
-(s, t) coordinates (gables, pieces cut at the water line). Modelled in the frame of interior/tools/build_scene.py
+(s, t) coordinates (gables, pieces cut at the water line). Modelled in the frame of the old interior demo
 (y = 0 at the floor, sunny windows towards -z) and turned into world space by common.to_world."""
 import math
 import numpy as np

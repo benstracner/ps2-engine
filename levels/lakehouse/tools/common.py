@@ -17,7 +17,7 @@ SKY_VIS = 0.66              # the sky and the haze are shown darker than they sh
 # ---------------------------------------------------------------- cabin placement: local room frame -> world
 CX, CZ, FLOOR_Y = 4.0, -108.0, 2.06          # room centre on the shore, height of the varnished floor
 def to_world(p):
-    """Local (room of interior/tools/build_scene.py, y = 0 at the floor) -> world: turned 180 degrees about y."""
+    """Local (the room, y = 0 at the floor) -> world: turned 180 degrees about y."""
     p = np.asarray(p, float); return np.stack([CX - p[..., 0], FLOOR_Y + p[..., 1], CZ - p[..., 2]], -1)
 def dir_world(d):
     d = np.asarray(d, float); return np.stack([-d[..., 0], d[..., 1], -d[..., 2]], -1)

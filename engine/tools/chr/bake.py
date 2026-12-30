@@ -13,8 +13,8 @@ BASE = dict(tunic=(0.375, 0.365, 0.315), trousers=(0.300, 0.260, 0.225), boots=(
 LEATHER, IRON = np.array((0.330, 0.215, 0.135)), np.array((0.46, 0.45, 0.43))
 s2l = lambda c: np.power(np.clip(c, 0, None), 2.2); l2s = lambda c: np.power(np.clip(c, 0, 1), 1 / 2.2)
 
-def photo(name):                                             # CC0 Poly Haven scans already in the repo: only their fine tone variation is used
-    g = np.asarray(Image.open(os.path.join(ROOT, 'interior', 'textures_src', name + '.jpg')).convert('L').resize((256, 256), Image.LANCZOS), float)
+def photo(name):                                             # CC0 scans, https://polyhaven.com/a/<name>: only their fine tone variation is used
+    g = np.asarray(Image.open(os.path.join(S.HERE, 'textures_src', name + '.jpg')).convert('L').resize((256, 256), Image.LANCZOS), float)
     from scipy.ndimage import gaussian_filter
     g = g / gaussian_filter(g, 24, mode='wrap'); return np.clip(g, 0.5, 1.6)
 def samp(img, u, v): return img[(np.floor(v * 256).astype(int)) % 256, (np.floor(u * 256).astype(int)) % 256]

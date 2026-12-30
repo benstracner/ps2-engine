@@ -1,7 +1,7 @@
 # Engine design and contracts
 
-One engine (`engine/`), one level so far (`levels/lakehouse/`: the study from `interior/` as a cabin on the shore of
-`lake/`), one ELF. `interior/` and `lake/` stay frozen as visual references. Do not edit them.
+One engine (`engine/`), one level so far (`levels/lakehouse/`: a study in a cabin on a lakeshore), one ELF. It grew out
+of two demos, `interior` and `lake`, which are in the git history up to commit a2fcb4e.
 
 ## The rule that outranks the others: 30 FPS, always
 Every frame must finish inside 2 vsyncs (33.3 ms) everywhere the player can stand and look.
@@ -9,7 +9,7 @@ Every frame must finish inside 2 vsyncs (33.3 ms) everywhere the player can stan
   GS fill under 5 Mpixel textured. Total frame work at most **28 ms** in `tools/pcsx2/ps2test.sh`.
 - PCSX2 does not model EE cache misses, bus contention or GS fill time, so real hardware is slower. Leave margin, count
   fill in the PC renderer, and never trade the margin away for detail.
-- Baseline measured 2026-12-26 (EE time per frame): interior 16.7 ms; lake 83 ms (about 2 us per input triangle).
+- The two demos it replaced, measured 2026-12-26 (EE time per frame): interior 16.7 ms; lake 83 ms (about 2 us per input triangle).
 
 ## Conventions
 Metres, +y up. `fwd = (sin yaw cos pitch, sin pitch, cos yaw cos pitch)`, `right = (-fwd.z, 0, fwd.x)`. Yaw decreases when
@@ -17,7 +17,7 @@ the right stick goes right (`yaw -= in->rx`), pitch increases when it goes up. W
 Outside faces are counter-clockwise (normal = (b-a) x (c-a)).
 
 ## Level map: `lakehouse`
-Lake coordinates are the world coordinates. The room of `interior/tools/build_scene.py` is turned 180 degrees about y and
+Lake coordinates are the world coordinates. The room is turned 180 degrees about y and
 placed on the shore near the jetty (centre about x = 4, z = -108, final value in `level.json`), so its big south windows
 face the lake and the low sun. One sun for everything: the lake's, `normalize(-0.42, 0.105, 0.90)`. A real door leads out to a
 porch with a view of the jetty. The player walks in and out with no loading. The sunset comes in almost level, so the light

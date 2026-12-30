@@ -1,5 +1,5 @@
 """Albedo images for the lightmapped faces: photo scans normalised to a target colour, and procedural pictures
-(rug, book spines, painting: from interior/tools/compose.py; stacked firewood, deck boards, roof shakes: new)."""
+(rug, book spines, painting: from the old interior demo; stacked firewood, deck boards, roof shakes: new)."""
 import math, os
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter

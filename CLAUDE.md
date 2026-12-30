@@ -8,10 +8,9 @@ that were not used on the PS2 in its day.
 Owner's setup: MacBook Air M1 with PCSX2. No real PS2 yet (may get one), so stay within real hardware limits.
 
 ## Decisions already made
-- `interior` and `lake` set the visual direction: the owner likes both. Both confirmed working in PCSX2 on 2026-12-25
-  (interior holds 30 FPS there). They are now merged into one level, `levels/lakehouse`, at golden hour.
-- The earlier alpine town is dropped. Do not revive it. Only its skeleton, animation and camera code is kept, in
-  `reference/character`. The character model itself is to be replaced.
+- Two early demos, `interior` and `lake`, set the visual direction: the owner likes both. They are merged into one level,
+  `levels/lakehouse`, at golden hour. Their own code, the old character code and the Linux test runner were removed on 2026-12-29;
+  they are in the git history up to commit a2fcb4e. The still earlier alpine town is dropped. Do not revive it.
 - No cel shading. No time of day: sunlight is static and baked.
 - Pushing the right stick right must turn the view right. In this code that is `yaw -= in->rx` (it was reversed once).
 - Left stick moves, right stick looks, Circle held is run, R3 locks on (a flick of the right stick switches target), Select toggles
@@ -34,14 +33,7 @@ Owner's setup: MacBook Air M1 with PCSX2. No real PS2 yet (may get one), so stay
 | `engine/src/tune.h` | Every number that sets the feel of the game (lock-on, dodge, stamina) |
 | `levels/lakehouse/` | The first level: the study as a cabin on the lakeshore (tools, bake, packed `data/level.bin`) |
 | `tools/pcsx2/ps2test.sh` | Boots an ELF in a private PCSX2 profile, prints timings, saves screenshots (about 6 s) |
-| `interior/`, `lake/` | Frozen references: two self-contained demos, each with its own diverged copy of the renderer (see each README) |
-| `reference/character/` | Skeleton, animation, follow camera (not compiled) |
-| `tools/emutest/` | Headless PS2 test runner built on the Play! emulator (Linux only as written: EGL, GLEW) |
 | `env.sh`, `setup_mac.sh`, `run.sh` | Toolchain paths, one-time Mac setup, boot in PCSX2 |
-
-Within an old demo, `src/main_ps2.c` is the PS2 side (IOP, pad, VRAM, DMA) and `src/render.c` does transform, clipping
-and batching on the EE. `src/main_host.c` is a PC renderer, `tools/` is the offline pipeline, and `data/` holds its
-output, which is linked into the ELF.
 
 ## Build and test
 ```
@@ -52,20 +44,13 @@ make -C engine pack       # after a level change: level contract files -> level.
 tools/pcsx2/ps2test.sh engine/build/lakehouse.elf /tmp/out 50 tour shots   # speed and pictures of the standard views
 tools/pcsx2/ps2test.sh engine/build/lakehouse.elf /tmp/out2 60 walk        # scripted walk, worst frame
 engine/tools/chr/run_tests.sh /tmp/chr                                     # controls, feet, knees, camera, lock-on, dodge, stamina, jetty checks (20 s)
-make -C interior          # an old demo: build/interior.elf
-make -C interior bake     # regenerate data/ (path tracing; both demos together took under 10 min on 2 cores)
-make -C interior host     # PC renderer: ./build/host --cam x y z yaw pitch out.ppm (run from the demo folder)
-./run.sh interior         # boot in PCSX2 (build it first)
 ```
-- After `make bake`, run `make` again. Rebaking is deterministic: on the original Linux machine it reproduced `data/`
-  byte for byte. Expect small floating-point differences on a Mac.
+- After `make -C levels/lakehouse bake`, run `make -C engine pack` and `make -C engine`. Rebaking is deterministic on one machine.
 - **The PC renderer is not proof that the ELF works.** It reads the vertex stream and skips the DMA, GIF tags,
   register setup and pad. It once looked perfect while both ELFs showed a black screen. Always boot the real ELF.
 - The Mac setup works (2026-12-26): native arm64 toolchain in `~/ps2dev`, PCSX2 v2.8.2.
 - `ps2test.sh` turns off the "instant VU1" speed hack, which the owner's own PCSX2 has on. Timings are repeatable, but
   PCSX2 models neither EE cache misses nor GS fill time, so real hardware is slower. Keep margin.
-- `tools/emutest`: `cmake -S . -B b -DPLAY=/path/to/Play-` (clone with submodules), then
-  `ps2test game.elf outprefix 12 24` saves screenshots at those seconds and scripts pad input between them.
 
 ## PS2 traps we have hit
 1. **DMA transfers max out at 65,535 quadwords.** The count register is 16 bits and larger sizes are silently cut,
@@ -80,14 +65,14 @@ make -C interior host     # PC renderer: ./build/host --cam x y z yaw pitch out.
 8. FlushCache before DMA: the DMA controller reads main RAM, not the data cache.
 
 ## Budgets
-Measured in PCSX2 on 2026-12-29 (old demos 2026-12-26) with `ps2test.sh`, EE milliseconds per frame (33.3 = 30 FPS; the goal is 14):
+Measured in PCSX2 on 2026-12-29 (the two old demos 2026-12-26) with `ps2test.sh`, EE milliseconds per frame (33.3 = 30 FPS; the goal is 14):
 | | Old demo | Engine |
 |---|---|---|
 | Interior | 16.7 | 2.7 |
 | Lake | 83 | 6.0 |
 | Lakehouse, worst standard view / worst frame of the walk | - | 10.8 / 13.4 |
 
-The old demos do all geometry work on the EE core. The engine does it on VU1 and streams textures through 53 VRAM slots.
+The old demos did all geometry work on the EE core. The engine does it on VU1 and streams textures through 53 VRAM slots.
 
 ## Roadmap (suggested; confirm changes of direction with the owner)
 1. **One engine, one map, a character:** done 2026-12-26 (VU1 renderer, `lakehouse`, neutral stand-in with probe lighting).

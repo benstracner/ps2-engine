@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Outdoor geometry of the lakehouse level: terrain, forest, rocks, boat, ground cover, water, sky.
-Derived from lake/tools/build_lake.py (same terrain and light); the ground around the cabin and jetty has finer
+Derived from the old lake demo (same terrain and light); the ground around the cabin and jetty has finer
 lightmap tiles, the cabin's footprint is cut out of the terrain, and a worn path joins the porch to the jetty.
 The jetty itself lives in cabin.py (lightmapped). build() returns the merged mesh + tables; see build_scene.py."""
 import json, math, os
