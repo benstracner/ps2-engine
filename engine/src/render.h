@@ -69,7 +69,8 @@ typedef struct Fx Fx;
 Fx  *fx_create(const Level *l);
 void fx_update(Fx *f, float dt);
 void fx_draw(Fx *f, Renderer *r);
-void hud_stamina(Renderer *r, float v, float lost, float show, int tired);
+void hud_stamina(Renderer *r, float v, float show, int tired);
+void fx_sparks(Fx *f, Vec3 at, Vec3 way, float damage);              // a blow landed
 void fx_marker(Fx *f, Renderer *r, Vec3 at);                  // the light on a locked target
 float fx_flicker(const Fx *f);
 void hud_draw(Renderer *r, u32 fps10, u32 tris_k);

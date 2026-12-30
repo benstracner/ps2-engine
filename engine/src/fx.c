@@ -8,7 +8,9 @@
 #define GHOSTS    5
 
 typedef struct { u8 shaft; float a, b, t, va, vb, vt, phase, size; } Mote;
-struct Fx { const Level *l; float time, flicker, sun_vis; int sun_wait, t_sparkle, t_glow, t_shaft; Mote mote[DUST_MAX]; };
+#define SPARK_MAX 48
+typedef struct { Vec3 p, v; float t, life, size; } Spark;          // t: age, size: 0 = a streak, else a flash of light
+struct Fx { Spark spark[SPARK_MAX]; int nspark; const Level *l; float time, flicker, sun_vis; int sun_wait, t_sparkle, t_glow, t_shaft; Mote mote[DUST_MAX]; };
 static Fx F;
 static DV qv[GLINT_MAX * 4];
 
@@ -42,6 +44,7 @@ void fx_update(Fx *f, float dt)
 {
     const float t = f->time += dt;
     f->flicker = 0.78f + 0.12f * sinf(t * 7.3f) + 0.08f * sinf(t * 13.1f + 1.3f) + 0.06f * sinf(t * 2.9f) + 0.06f * (frand() - 0.5f);
+    for (int i = 0; i < SPARK_MAX; i++) { Spark *s = &f->spark[i]; if (s->t >= s->life) continue; s->t += dt; s->p = v3add(s->p, v3scale(s->v, dt)); s->v.y -= 9.8f * dt; }
     if (f->l->nshaft) for (int i = 0; i < DUST_MAX; i++) {     // slow drift inside the sunbeams, gently rising in the warm air
         Mote *m = &f->mote[i];
         m->a += m->va * dt; m->b += (m->vb + 0.004f) * dt; m->t += m->vt * dt;
@@ -158,6 +161,33 @@ static void shafts(Fx *f, Renderer *r)
     if (n) { add_state(r, f->t_glow); rdr_quads(r, qv, n); }                   // soft round specks
 }
 
+// A blow: a flash and a handful of sparks that fly on the way the blade went, fall and bounce off nothing.
+void fx_sparks(Fx *f, Vec3 at, Vec3 way, float damage)
+{
+    const int n = damage > 40 ? 20 : 11;
+    for (int i = 0; i <= n; i++) {
+        Spark *s = &f->spark[f->nspark++ % SPARK_MAX]; s->p = at; s->t = 0;
+        if (!i) { s->v = v3(0, 0, 0); s->life = 0.09f; s->size = 0.14f + damage * 0.0026f; continue; }
+        const float v = 1.5f + 4.5f * frand(); s->size = 0; s->life = 0.18f + 0.30f * frand();
+        s->v = v3(way.x * v + (frand() - 0.5f) * 3.4f, 0.4f + 2.8f * frand(), way.z * v + (frand() - 0.5f) * 3.4f);
+    }
+}
+static void sparks(Fx *f, Renderer *r)
+{
+    int n = 0;
+    for (int i = 0; i < SPARK_MAX; i++) {
+        const Spark *s = &f->spark[i]; if (s->t >= s->life) continue;
+        const Vec3 d = v3sub(s->p, r->pos); if (v3dot(d, r->fwd) < 0.4f) continue;
+        const float left = 1 - s->t / s->life;
+        if (s->size > 0) { billboard(&qv[n++ * 4], s->p, v3scale(r->right, s->size * (1.6f - left * 0.6f)), v3scale(r->up, s->size * (1.6f - left * 0.6f)), 0x0098D0FFu | ((u32)(128 * left) << 24)); continue; }
+        if (n + 1 >= GLINT_MAX) break;
+        // a streak as long as the way it makes in 1/50 s, at least a point
+        const float len = sqrtf(v3dot(s->v, s->v)) + 1e-3f, h = 0.014f * len + 0.012f; const Vec3 a = v3scale(s->v, 1 / len); Vec3 b = v3cross(a, d); b = v3scale(b, 0.024f / (sqrtf(v3dot(b, b)) + 1e-6f));
+        billboard(&qv[n++ * 4], s->p, v3scale(a, h), b, (left > 0.5f ? 0x00A8E4FFu : 0x0048A8FFu) | ((u32)(128 * (left < 0.4f ? left * 2.5f : 1)) << 24));
+    }
+    if (n) { add_state(r, f->t_glow); rdr_quads(r, qv, n); }
+}
+
 void fx_draw(Fx *f, Renderer *r)
 {
     const Level *l = f->l;
@@ -170,6 +200,7 @@ void fx_draw(Fx *f, Renderer *r)
         billboard(&qv[n++ * 4], v3(q->x, q->y, q->z), v3scale(r->right, q->w * 0.65f), v3scale(r->up, q->h * 0.6f), 0x00225080u | ((u32)(90 * f->flicker) << 24));
     }
     if (n) { add_state(r, f->t_glow); rdr_quads(r, qv, n); }
+    sparks(f, r);
     if (r->nvis[ZONE_OUT]) sun(f, r); else f->sun_vis = -1;
 }
 
@@ -205,13 +236,12 @@ static void number(Renderer *r, float x, float y, float s, u32 value, int digits
     }
 }
 
-void hud_stamina(Renderer *r, float v, float lost, float show, int tired)
+void hud_stamina(Renderer *r, float v, float show, int tired)
 {
     if (show < 0.02f) return;
     State st; memset(&st, 0, sizeof(st)); st.tex = -1; st.prog = VU_ENTRY_STD; st.amode = AM_VERTEX; rdr_state(r, &st);
     const float x0 = 27, w = 170, y0 = 28, y1 = 35; const u32 a = (u32)(show * 116) << 24, b = (u32)(show * 70) << 24;
     rect(r, x0 - 2, y0 - 2, x0 + w + 2, y1 + 2, 0x00080A0Cu | b);
-    if (lost > v) rect(r, x0 + w * v, y0, x0 + w * lost, y1, 0x0060A8C8u | b);
     if (v > 0.002f) { const u32 hi = (tired ? 0x003848B0u : 0x0070B878u) | a, lo = (tired ? 0x00202C78u : 0x00407848u) | a, c[4] = { hi, hi, lo, lo }; rdr_screen_quad(r, x0, y0, x0 + w * v, y1, c, 0); }
     for (int i = 1; i < 10; i++) rect(r, x0 + w * 0.1f * i, y1 - 4, x0 + w * 0.1f * i + 1, y1, 0x00080A0Cu | (u32)(show * 44) << 24);       // one mark every 10 points
 }

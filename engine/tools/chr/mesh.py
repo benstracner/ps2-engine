@@ -45,8 +45,9 @@ def build():
     def tw(p):                                                                        # torso weights
         x, y, z = p; ax = abs(x); sd = 'L' if x >= 0 else 'R'; w = {}
         if y < 0.99:                                                                  # skirt: follows the thighs towards the hem
-            t = sstep(0.975, 0.83, y) * (0.50 + (0.50 if z > 0.03 else 0.32) * sstep(0.0, 0.08, ax)) * (1 if z > 0 else 0.8); l = 0.5 + 0.5 * np.clip(x / 0.07, -1, 1)
-            if z < 0: t = sstep(0.975, 0.83, y) * 0.70 * sstep(0.0, 0.13, ax); l = float(x >= 0)          # back: hangs from the hips in the middle, one leg a side, so it never splits
+            if z >= 0:                                                                # front: a leg a side, and between them the part that the raised one takes along
+                t = sstep(0.985, 0.86, y) * (0.82 + 0.18 * sstep(0.0, 0.05, z)); c = 1 - sstep(0.015, 0.085, ax); return {'thigh' + sd: t * (1 - c), 'apron': t * c, 'pelvis': 1 - t}
+            t = sstep(0.975, 0.83, y) * 0.70 * sstep(0.0, 0.13, ax); l = float(x >= 0)          # back: hangs from the hips in the middle, one leg a side, so it never splits
             return {'thighL': t * l, 'thighR': t * (1 - l), 'pelvis': 1 - t}
         a, b = sstep(0.99, 1.10, y), sstep(1.13, 1.27, y)
         w = {'pelvis': 1 - a, 'spine1': a * (1 - b), 'spine2': b}

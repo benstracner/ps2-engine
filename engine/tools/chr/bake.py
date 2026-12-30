@@ -122,6 +122,7 @@ def bake(m):
         # ---- shading of the detail that the low-poly normals cannot show: a soft key from above and a little from the front
         lk = np.array([0.0, 0.80, 0.0]); sh = 1 + 0.95 * ((nh - n) @ lk) + 0.30 * ((nh - n) * n).sum(1); cav = np.clip(S.dist(hit + nh * 0.005) / 0.005, 0, 1)
         a = np.clip(a, 0, 1); k_ao = np.where(np.isin(cl, [3, 4]), 0.85, 1.0); shade = np.clip(a * 1.12, 0.10, 1.05) ** k_ao * np.clip(sh, 0.35, 1.5) * (0.75 + 0.25 * cav)
+        shade = np.where((cl == 1) & (y > 0.66), np.maximum(shade, 0.62 * sstep(0.66, 0.74, y)), shade)      # under the skirt: a raised thigh comes out of its shadow
         for kk, nm in enumerate(ME.CLASSES):
             i = cl == kk
             if i.any():

@@ -74,3 +74,6 @@ void chr_init(Chr *c, const Level *l, const ChrMove *m);
 void chr_update(Chr *c, const ChrMove *m, float dt);     // clips, blending, foot planting, IK (the pose is valid after this)
 int  chr_meshes(Chr *c, Vec3 cam, float alpha, const DynMesh **out);     // skins, lights, shadows; alpha 0..1 (0 = hidden)
 int  chr_textures(const GameTex **out);
+Vec3 chr_point(const Chr *c, int bone, Vec3 bind);       // where a point of the bind pose is now, moving with this bone
+Vec3 chr_way(const Chr *c, int bone, Vec3 bind);         // the same for a direction
+u32  chr_grade(const float e[3], const float inv[3], u32 alpha);         // light to vertex colour; inv = 128 / mean colour of the texture

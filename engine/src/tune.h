@@ -41,3 +41,21 @@
 #define STAM_REFILL    40.0f         // per second (empty to full in 2.5 s) ...
 #define STAM_PAUSE     0.5f          // ... once nothing has used any for this long
 #define STAM_TIRED     20.0f         // run dry and there is no running or dodging until this much is back
+
+// ---- the sword. R1: a quick swing, and a second and third when pressed again during it. R2: heavy. A swing cannot be called off.
+// step: how far it carries the player, between m0 and m1; hit0..hit1: when the blade cuts; next: when the following swing may take over.
+// m0, m1, hit0, hit1 and next are shares of the time. The clips are made to this table: after changing step, m0, m1 or next run
+// `engine/tools/chr/build_chr.py clips`; time, stamina, damage and stop can be changed freely.
+typedef struct { float time, stamina, damage, step, m0, m1, hit0, hit1, next, stop; } Swing;
+#ifdef TUNE_SWINGS
+static const Swing SWING[4] = {
+    { 0.80f, 20, 25, 0.55f, 0.08f, 0.72f, 0.33f, 0.52f, 0.62f, 0.060f },     // quick 1: from the right shoulder down to the left
+    { 0.80f, 20, 25, 0.55f, 0.04f, 0.68f, 0.27f, 0.47f, 0.60f, 0.060f },     // quick 2: back again, level
+    { 0.80f, 20, 25, 0.62f, 0.06f, 0.70f, 0.33f, 0.52f, 1.00f, 0.075f },     // quick 3: steep, from above
+    { 1.30f, 35, 60, 0.72f, 0.26f, 0.80f, 0.46f, 0.60f, 1.00f, 0.110f },     // heavy: overhead
+};
+#endif
+#define SWING_TURN     14.0f         // how quickly he turns to the target, or the way the stick points, while winding up (1/s) ...
+#define SWING_AIM      2.2f          // ... and no further round than this
+#define SWING_GLIDE    0.25f         // a run dies down over this long into a swing
+#define BLADE_R        0.05f         // the blade counts as this thick

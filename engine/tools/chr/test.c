@@ -5,10 +5,11 @@
 #include "walk.h"
 #include "stub_level.h"
 #include "../../src/dummy.h"
+#include "../../src/sword.h"
 static Chr *chr_of(Game *g) { return &((struct GameView *)g)->chr; }
 
 // ------------------------------------------------------------------ rasteriser
-static int W, H; static float *zb, *fb; static u8 tex[3][128 * 128 * 4]; static Camera cam; static float foc;
+static int W, H; static float *zb, *fb; static u8 tex[4][128 * 128 * 4]; static Camera cam; static float foc;
 typedef struct { float x, y, z, a[6]; } RV;                  // view space; u v r g b a
 static void view_begin(int w, int h, Camera c, float fovy)
 {
@@ -92,7 +93,7 @@ static void sheet_end(const char *name)
 static Camera look(Vec3 at, float yaw, float pitch, float d)
 { Vec3 f = v3(sinf(yaw) * cosf(pitch), sinf(pitch), cosf(yaw) * cosf(pitch)); return (Camera){ v3sub(at, v3scale(f, d)), yaw, pitch }; }
 static void shot(Game *g, Camera c, int w, int h, float fov, int col, int row)
-{ view_begin(w, h, c, fov); draw_level(); const DynMesh *m; int n = chr_meshes(chr_of(g), c.pos, 1, &m); draw_meshes(m, n); cell(col, row); }
+{ view_begin(w, h, c, fov); draw_level(); const DynMesh *m; int n = chr_meshes(chr_of(g), c.pos, 1, &m); draw_meshes(m, n); DynMesh s[2]; n = sword_meshes(chr_of(g), c.pos, 1, 3, s); draw_meshes(s, n); cell(col, row); }
 static void game_shot(Game *g, int w, int h, int col, int row)
 { view_begin(w, h, *game_camera(g), 0.96f); draw_level(); const DynMesh *m; int n = game_meshes(g, &m); draw_meshes(m, n); cell(col, row); }
 static Game *fresh(Vec3 p, float yaw) { Game *g = game_create(stub_level()); game_place(g, p, yaw); return g; }
@@ -137,8 +138,26 @@ static void dodges(void)
     }
     sheet_end("dodge");
 }
-static void sheets(void)
+// The swings, 16 pictures each: two rows from his right, two from the front. The three quick ones follow each other.
+static void swings(void)
 {
+    for (int k = 0; k < 4; k++) {
+        static const char *const N[4] = { "swing_quick1", "swing_quick2", "swing_quick3", "swing_heavy" }; sheet_begin(8, 4, 230, 260);
+        for (int v = 0; v < 2; v++) {
+            const Input q = { .quick = 1 }, h = { .heavy = 1 }, none = { 0 }; Game *g = fresh(v3(0, 0, -1), 0); run(g, none, 0.5f); game_update(g, k == 3 ? &h : &q, 1 / 60.0f);
+            for (int i = 0; i < (k < 3 ? k : 0); i++) { const float t = i ? 0.47f : 0.49f; run(g, none, 0.2f); game_update(g, &q, 1 / 60.0f); run(g, none, t - 0.2f); }
+            const float T = k == 3 ? 1.3f : 0.8f, Y = v ? 2.5f : -1.5708f;
+            for (int i = 0; i < 16; i++) { const Vec3 p = game_player(g, 0, 0); shot(g, look(v3(p.x, 1.05f, p.z + (v ? 0 : 0.3f)), Y, -0.06f, 4.4f), 230, 260, 0.50f, i % 8, v * 2 + i / 8); run(g, none, T / 16); }
+        }
+        sheet_end(N[k]);
+    }
+    sheet_begin(4, 2, 380, 380); Game *g = fresh(v3(0, 0, 0), 0); run(g, (Input){ 0 }, 1);        // the sword and the hand close up
+    for (int i = 0; i < 8; i++) { const Vec3 p = chr_of(g)->wp[B_HANDR]; shot(g, look(i < 4 ? p : v3(p.x, p.y - 0.12f, p.z + 0.35f), i * 1.5708f + 0.6f, i < 4 ? -0.15f : -0.3f, i < 4 ? 0.75f : 1.5f), 380, 380, 0.36f, i % 4, i / 4); }
+    sheet_end("sword");
+}
+static void sheets(int all)
+{
+    swings(); if (!all) return;
     strafes(); dodges();
     Input none = { 0 }, walk = { 0, 1, 0, 0, 0 }, go = { 0, 1, 0, 0, 1 }, slow = { 0, 0.35f, 0, 0, 0 }; Game *g = fresh(v3(0, 0, 8), 0); run(g, none, 1);
     sheet_begin(6, 2, 250, 420);
@@ -236,8 +255,8 @@ static int checks(void)
 }
 int main(int c, char **v)
 {
-    for (int i = 0; i < 3; i++) { char p[64]; snprintf(p, 64, "build/tex%d.raw", i); FILE *f = fopen(p, "rb"); if (f) { if (fread(tex[i], 1, 65536, f) != 65536) puts("short texture"); fclose(f); } }
-    if (c > 2 && !strcmp(v[1], "sheets")) { outdir = v[2]; sheets(); return 0; }
+    for (int i = 0; i < 4; i++) { char p[64]; snprintf(p, 64, "build/tex%d.raw", i); FILE *f = fopen(p, "rb"); if (f) { if (fread(tex[i], 1, 65536, f) != 65536) puts("short texture"); fclose(f); } }
+    if (c > 2 && !strcmp(v[1], "sheets")) { outdir = v[2]; sheets(c < 4); return 0; }
     if (c > 2 && !strcmp(v[1], "seed")) { verbose = c > 3 ? atoi(v[3]) : 1; Walk w = walk(start(), 0, atoi(v[2]), 300, inside, pick, 0); printf("%d jumps, worst %.2f, hidden %.1f%%, off %d, behind %d of %d\n", w.pops, w.jump, w.hid * 100, w.off, w.occl, w.frames); return 0; }
     return checks() != 0;
 }

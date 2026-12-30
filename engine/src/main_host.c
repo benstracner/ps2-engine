@@ -282,15 +282,16 @@ static void *load(const char *path_, long *size)
 
 int main(int argc, char **argv)
 {
-    const char *lvl = 0, *out = "frame.ppm", *view = 0; int cam = 0; float c[5], t_sim = 2; int walk = -1;
+    const char *lvl = 0, *out = "frame.ppm", *view = 0; int cam = 0; float c[5], t_sim = 2; int walk = -1, fight = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--cam") && i + 5 < argc) { for (int k = 0; k < 5; k++) c[k] = (float)atof(argv[i + 1 + k]); i += 5; cam = 1; }
         else if (!strcmp(argv[i], "--view") && i + 1 < argc) view = argv[++i];
         else if (!strcmp(argv[i], "--time") && i + 1 < argc) t_sim = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--walk") && i + 1 < argc) walk = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--fight") && i + 1 < argc) { walk = atoi(argv[++i]); fight = 1; }          // the end of the scripted walk: at the dummies
         else if (!lvl) lvl = argv[i]; else out = argv[i];
     }
-    if (!lvl) { fprintf(stderr, "host level.bin [--view name | --cam x y z yaw pitch | --walk frames] [--time s] out.ppm\n"); return 2; }
+    if (!lvl) { fprintf(stderr, "host level.bin [--view name | --cam x y z yaw pitch | --walk frames | --fight frames] [--time s] out.ppm\n"); return 2; }
     long n; const void *bin = load(lvl, &n);
     if (!app_init(&app, bin)) die("bad level.bin");
     app.hud = 0; vu_tops = VU_BASE;
@@ -299,7 +300,7 @@ int main(int argc, char **argv)
         if (cam != 2) { for (u32 i = 0; i < app.lv.nview; i++) fprintf(stderr, "%s ", app.lv.view[i].name); fprintf(stderr, "\n"); return 1; }
     } else if (cam) app_view(&app, v3(c[0], c[1], c[2]), c[3], c[4]);
     Input in; memset(&in, 0, sizeof(in));
-    if (walk >= 0) { app_walk_start(&app); for (int i = 0; i < walk && app_walk_input(&app, &in, 1 / 30.0f); i++) app_update(&app, &in, 1 / 30.0f); }
+    if (walk >= 0) { app_walk_start(&app); if (fight) app.wp = app.nway; for (int i = 0; i < walk && app_walk_input(&app, &in, 1 / 30.0f); i++) app_update(&app, &in, 1 / 30.0f); }
     else for (float t = 0; t < t_sim; t += 1 / 30.0f) app_update(&app, &in, 1 / 30.0f);
     zmem = calloc(512 * 512, sizeof(float));
     QW *chain = (QW *)(host_arena + n); const u32 qwc = app_draw(&app, chain, 40000, 0, 300);

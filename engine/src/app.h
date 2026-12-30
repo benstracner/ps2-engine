@@ -6,7 +6,7 @@ typedef struct {
     Level lv; Renderer r; Fx *fx; Game *game;
     Camera cam; int free_cam;             // free_cam: fixed or flying camera, the game stands still
     float gain, time; int hud;
-    int wp, wdone; Vec3 way[12]; int nway, wstuck; float wtime, wbest, wbest_t;       // scripted walk
+    int wp, wdone; Vec3 way[12]; int nway, wstuck; float wtime, wbest, wbest_t, wfight;       // scripted walk
 } App;
 
 int  app_init(App *a, const void *level_bin);                 // 0 = bad level data

@@ -68,7 +68,7 @@ static void spring(float *x, float *v, float target, float k, float damp, float 
 static float foot_ground(const Chr *c, float x, float z)
 {
     const float y = c->mv.pos.y, g = level_ground(c->l, x, z, y, 0.42f), dx = x - c->mv.pos.x, dz = z - c->mv.pos.z;
-    return fm_abs(g - y) > 0.06f + 0.75f * fm_sqrt(dx * dx + dz * dz) ? y : g;
+    return fm_abs(g - y) > 0.06f + (c->clip ? 0.45f : 0.75f) * fm_sqrt(dx * dx + dz * dz) ? y : g;       // a lunge puts a foot far ahead, perhaps past a wall
 }
 static Vec3 ground_at(const Chr *c, float x, float z) { return v3(x, foot_ground(c, x, z), z); }
 
@@ -106,7 +106,11 @@ static void skin_matrices(Chr *c)
     for (int i = 0; i < CHR_NMATS; i++) {
         Quat q; Vec3 p, j;
         if (i < CHR_NBONES) { q = c->wq[i]; p = c->wp[i]; j = joint(i); }
-        else if (i == CHR_NMATS - 1) {                     // the hem hangs from the pelvis; in a roll it lies over the thighs
+        else if (i == CHR_NMATS - 1) {                     // the front of the tunic lies over the thigh that is further forward
+            const Vec3 f = q_rot(c->wq[B_PELVIS], v3(0, 0, 1)); const float a = -v3dot(q_rot(c->wq[B_THIGHL], v3(0, 1, 0)), f), b = -v3dot(q_rot(c->wq[B_THIGHR], v3(0, 1, 0)), f);
+            q = q_mix(c->wq[B_PELVIS], q_mix(c->wq[B_THIGHL], c->wq[B_THIGHR], fm_smooth(0.5f + (b - a) * 1.5f)), 0.64f); p = c->wp[B_PELVIS]; j = joint(B_PELVIS);
+        }
+        else if (i == CHR_NMATS - 2) {                     // the hem hangs from the pelvis; in a roll it lies over the thighs
             q = c->wq[B_PELVIS]; p = c->wp[B_PELVIS]; j = joint(B_PELVIS);
             if (c->ik < 0.999f) q = q_mix(q, q_mix(c->wq[B_THIGHL], c->wq[B_THIGHR], 0.5f), 0.65f * (1 - c->ik));
         }
@@ -144,18 +148,21 @@ static float directions(Chr *c, float dir, float dt)
 #undef DW
 }
 
+// Rolling and jumping back, no foot is on the ground and the clip moves the legs. In a swing the feet are planted as in a walk.
+static int is_loose(int clip) { return clip && !(CHR_CLIP[clip].contact[0][0] | CHR_CLIP[clip].contact[0][1]); }
+
 void chr_update(Chr *c, const ChrMove *m, float dt)
 {
     c->mv = *m;
     // ---- an action begins, changes or ends: fade over from whatever the pose was
-    const int acting = m->clip != 0;
+    const int acting = m->clip != 0, loose = is_loose(m->clip), was_loose = is_loose(c->clip);
     if (m->clip != c->clip || m->clip_t < c->clip_t) {
         memcpy(c->from, c->last, sizeof(c->from)); c->from_pel = c->last_pel; c->mix = 0;
-        if (!acting) { c->phase = 0.05f; c->spd = m->speed; }                    // actions end with the left foot in front
-        for (int s = 0; s < 2; s++) { c->foot[s].planted = 0; c->foot[s].step_t = 0; }
+        if (!acting) { c->phase = was_loose || c->foot[0].lock_z_rel > c->foot[1].lock_z_rel ? 0.05f : 0.55f; c->spd = m->speed; }       // go on from the foot in front; dodges end on the left
+        if (loose || was_loose) for (int s = 0; s < 2; s++) { c->foot[s].planted = 0; c->foot[s].step_t = 0; }
     }
-    c->clip = m->clip; c->clip_t = m->clip_t; c->mix = fm_min(c->mix + dt * (acting ? 14 : 6), 1);
-    const float mix = fm_smooth(c->mix); c->ik = acting ? fm_min(c->ik, 1 - mix) : fm_max(c->ik, mix);
+    c->clip = m->clip; c->clip_t = m->clip_t; c->mix = fm_min(c->mix + dt * (loose ? 14 : acting ? 11 : 6), 1);
+    const float mix = fm_smooth(c->mix); c->ik = loose ? fm_min(c->ik, 1 - mix) : fm_max(c->ik, mix);
     if (acting) c->spd = m->speed;
     // ---- which two clips, and how far along
     c->spd += fm_max((m->speed - c->spd) * fm_ease(12 * dt), -12 * dt);          // no faster than the player brakes: a wall stops them at once
@@ -199,7 +206,7 @@ void chr_update(Chr *c, const ChrMove *m, float dt)
     c->lean = ln_; c->pitch = pt_; c->twist = tw_;
     Quat root = q_yaw(m->yaw);
     float lie = 0;                                          // without planted feet the whole body follows the slope
-    if (acting) { const float a = fm_sin(m->yaw) * 0.35f, b = fm_cos(m->yaw) * 0.35f; lie = fm_clamp((foot_ground(c, m->pos.x + a, m->pos.z + b) - foot_ground(c, m->pos.x - a, m->pos.z - b)) / 0.7f, -0.6f, 0.6f); }
+    if (loose) { const float a = fm_sin(m->yaw) * 0.35f, b = fm_cos(m->yaw) * 0.35f; lie = fm_clamp((foot_ground(c, m->pos.x + a, m->pos.z + b) - foot_ground(c, m->pos.x - a, m->pos.z - b)) / 0.7f, -0.6f, 0.6f); }
     c->tilt += (lie - c->tilt) * fm_ease(16 * dt); if (c->tilt * c->tilt * (1 - c->ik) > 1e-6f) root = q_mul(root, q_small(-c->tilt * (1 - c->ik), 0, 0));
     for (int i = 0; i < CHR_NBONES; i++) {
         int p = CHR_PARENT[i]; Quat l = q_norm(q[i]);
@@ -210,13 +217,14 @@ void chr_update(Chr *c, const ChrMove *m, float dt)
     // ---- feet: a planted foot keeps its contact point, heading and slope in the world until the clip lifts it
     const int lead = w > 0.5f || k == 0;                    // the idle clip never lifts a foot: starting and stopping go by the walk
     const ChrClip *D = lead ? B : A; int fr = (int)(lead ? tb : ta); if (other > 0.5f && side >= 0) { D = &CHR_CLIP[CHR_NGAIT + side]; fr = (int)(c->phase * D->frames); }
+    if (acting) { D = &CHR_CLIP[m->clip]; fr = (int)(fm_clamp(m->clip_t, 0, 1) * (D->frames - 1.001f)); }
     if (fr >= D->frames) fr = 0;
     Vec3 fwd = v3(fm_sin(m->yaw), 0, fm_cos(m->yaw)), way = v3(fm_sin(m->yaw + m->dir), 0, fm_cos(m->yaw + m->dir)), ank[2]; Quat fq[2]; float need = 0;
     for (int s = 0; s < 2; s++) {
         // the pose is a blend of two frames: the foot is let go as soon as the second one lifts it
         Foot *f = &c->foot[s]; int kind = standing ? 2 : D->contact[fr][s] && D->contact[fr + 1 < D->frames ? fr + 1 : 0][s] ? D->contact[fr][s] : 0; const u8 *b = LEG[s]; Vec3 a0 = c->wp[b[2]], fdir;
         const float was_y = f->off.y + f->ease_y; int mode;       // how the foot's height is found this time
-        if (f->step_t > 0 || acting) kind = 0;
+        if (f->step_t > 0 || loose) kind = 0;
         // heading and slope (f->yaw is only valid while planted)
         if (kind && f->planted) f->dyaw = fm_clamp(fm_wrap(f->yaw - m->yaw), -0.7f, 0.7f); else f->dyaw -= f->dyaw * fm_ease(12 * dt);
         if (!kind) f->slope_to = 0;
@@ -230,7 +238,10 @@ void chr_update(Chr *c, const ChrMove *m, float dt)
             if (!f->planted) { plant(c, f, v3add(ct, f->off), fdir); f->yaw = m->yaw + f->dyaw; }
             else if (ref != f->ref) { Vec3 o = v3add(f->ank, rel); o = ground_at(c, o.x, o.z); f->lock = o; }
             f->ref = ref; f->planted = kind; mode = 1 + ref;
+            if (acting) { const float y = foot_ground(c, f->lock.x, f->lock.z); if (fm_abs(y - f->lock.y) > 0.05f) { f->lock.y = y; f->mode = -1; } }       // dropped off something in mid-swing
             Vec3 off = v3sub(f->lock, ct); float r = off.x * off.x + off.z * off.z, lim = 0.30f;
+            // a swing out of a walk or a run: a foot that is far from where the swing wants it takes a quick step there
+            if (acting && r > 0.10f * 0.10f && (c->foot[!s].step_t <= 0 || r > 0.25f * 0.25f)) { f->step_t = 0.001f; f->from = off; f->from_yaw = f->dyaw; f->planted = 0; }
             if (r > lim * lim) { float g = lim / fm_sqrt(r); off.x *= g; off.z *= g; f->lock.x = ct.x + off.x; f->lock.z = ct.z + off.z; }
             f->off.x = off.x; f->off.z = off.z; f->off.y = off.y;
             if (standing) {                                 // settle: take a small step when a foot is left too far from its place
@@ -240,13 +251,14 @@ void chr_update(Chr *c, const ChrMove *m, float dt)
         } else {
             f->planted = 0; mode = f->step_t > 0;
             float g = foot_ground(c, a0.x + f->off.x + fwd.x * 0.08f, a0.z + f->off.z + fwd.z * 0.08f) - m->pos.y;
-            if (acting) g = 0;
+            if (loose) g = 0;
             f->gy += (g - f->gy) * fm_ease(14 * dt);
             if (f->step_t > 0) {
-                f->step_t += dt * 3.0f; float t = fm_smooth(f->step_t), h = fm_clamp(f->step_t, 0, 1);
+                f->step_t += dt * (acting ? 4.0f : 3.0f); float t = fm_smooth(f->step_t), h = fm_clamp(f->step_t, 0, 1);
+                if (acting) { const Vec3 e = v3add(a0, q_rot(fq[s], f->ref == 1 ? HEEL : BALL)); f->from.x = f->lock.x - e.x; f->from.z = f->lock.z - e.z; }       // the pose is still changing: step from the place on the ground
                 f->off = v3(f->from.x * (1 - t), f->gy + 0.22f * h * (1 - h), f->from.z * (1 - t)); f->dyaw = f->from_yaw * (1 - t);
                 if (f->step_t >= 1) f->step_t = 0;
-                if (!standing) f->step_t = 0;
+                if (!standing && !acting) f->step_t = 0;
             } else { float e = fm_ease(9 * dt); f->off.x -= f->off.x * e; f->off.z -= f->off.z * e; f->off.y += (f->gy - f->off.y) * fm_ease(16 * dt); }
         }
         // Swinging, landing, standing and stepping each find the foot's height their own way. Carry the difference over a change
@@ -493,7 +505,8 @@ static int sun_shadow(Chr *c, float alpha)
             }
             int k = u[0] < u[1] ? 0 : 1; l0 = u[k] - e[k]; l1 = u[k] + e[k]; r0 = u[!k] - e[!k]; r1 = u[!k] + e[!k]; gap = r0 - l1;
             if (gap < 0) { l1 = r0 = (l1 + r0) * 0.5f; gap = 0; if (l0 > r0) l0 = r0; if (r1 < l1) r1 = l1; }
-        } else {                                             // trunk, arms and head as one shape
+        } else if (c->clip) { if (!outline(c, ya, &r, &l0, &r1)) { l0 = r1 = o.x * r.x + o.z * r.z; a = 0; } l1 = r0 = (l0 + r1) * 0.5f; }      // swinging: the arms may be anywhere
+        else {                                               // trunk, arms and head as one shape
             float uc, ec;
             if (ya > w[B_NECK].y + 0.09f) { uc = head.x * r.x + head.z * r.z; float q = (ya - head.y) * 8.0f; ec = 0.088f * fm_sqrt(fm_max(1 - q * q, 0)); }
             else {
@@ -583,6 +596,10 @@ int chr_meshes(Chr *c, Vec3 cam, float alpha, const DynMesh **out)
     }
     return n;
 }
+
+Vec3 chr_way(const Chr *c, int bone, Vec3 bind) { return q_rot(c->wq[bone], bind); }
+Vec3 chr_point(const Chr *c, int bone, Vec3 bind) { return v3add(c->wp[bone], q_rot(c->wq[bone], v3sub(bind, joint(bone)))); }
+u32 chr_grade(const float e[3], const float inv[3], u32 alpha) { return grade(e[0], e[1], e[2], inv, alpha); }
 
 int chr_textures(const GameTex **out)
 { static GameTex t[CHR_NPAGES]; for (int i = 0; i < CHR_NPAGES; i++) t[i].name = CHR_TEX[i]; *out = t; return CHR_NPAGES; }

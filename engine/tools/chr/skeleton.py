@@ -32,3 +32,6 @@ NB = len(_j)
 # Half joints: matrices turned by half of the joint's bend, for knees and elbows that keep their volume. (parent, child)
 HALF = [('kneeL', 'thighL', 'shinL'), ('kneeR', 'thighR', 'shinR'), ('elbowL', 'uarmL', 'farmL'), ('elbowR', 'uarmR', 'farmR')]
 for i, h in enumerate(HALF): B[h[0]] = NB + i
+# The tunic below the belt. hem: hangs from the pelvis, except while rolling. apron: the front between the legs, lies over the thigh that is raised.
+B['hem'], B['apron'] = NB + len(HALF), NB + len(HALF) + 1
+NMATS = NB + len(HALF) + 2

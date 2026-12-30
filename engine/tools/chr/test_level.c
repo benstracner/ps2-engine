@@ -2,6 +2,8 @@
 #include "walk.h"
 #include "../../src/level.h"
 #include "../../src/dummy.h"
+#include "../../src/sword.h"
+#define TUNE_SWINGS
 #include "../../src/tune.h"
 
 static Level L;
@@ -84,7 +86,7 @@ static void locks(void)
 }
 
 // Dodging and stamina: how far, how safe, where it must stop, and what it costs.
-static float stam(Game *g, int *tired) { float a, b; return 100 * game_stamina(g, &a, &b, tired); }
+static float stam(Game *g, int *tired) { float a; return 100 * game_stamina(g, &a, tired); }
 static int act_of(Game *g) { return ((struct GameView *)g)->chr.mv.clip; }
 static void press_for(Game *g, Input in, float secs, int fps) { in.run = 1; steps(g, in, secs, fps); in.run = 0; game_update(g, &in, 1.0f / fps); }
 static void dodges(void)
@@ -194,11 +196,79 @@ static void knees(void)
     check("knees do not jerk, 60 fps", worst[1] < 14, "worst %.1f cm in one frame, limit %.0f", worst[1], 14);
     check("knees do not jerk, 30 fps", worst[0] < 21, "worst %.1f cm in one frame, limit %.0f", worst[0], 21);
 }
+// Swings: the same blow at any frame rate, once each, not through walls; how they follow each other; where they carry the player.
+static const Input NONE, QUICK = { .quick = 1 }, HEAVY = { .heavy = 1 };
+static Prop *dummy_at(int i) { const Prop *p; level_props(&L, &p); return (Prop *)p + i; }
+// Swing k (0..2 quick, 3 heavy) from here at the first dummy. Returns the number of blows, and the first one's place and the time in the swing.
+static int behind;                                           // blows that something solid was in the way of
+static int blows(Vec3 p, float yaw, int k, int fps, Hit *first, float *when)
+{
+    Game *g = start(); game_place(g, p, yaw); int n = 0; const Hit *h; const float dt = 1.0f / fps; steps(g, NONE, 0.2f, fps); game_update(g, k == 3 ? &HEAVY : &QUICK, dt);
+    const int want = k == 3 ? CLIP_HEAVY : CLIP_QUICK1 + k; float t = 0;
+    for (int i = 0; i < 4 * fps; i++) {
+        const Input in = act_of(g) >= CLIP_QUICK1 && act_of(g) < want ? QUICK : NONE; game_update(g, &in, dt); const int m = game_hits(g, &h); if (act_of(g) == want) { t = ((struct GameView *)g)->chr.mv.clip_t * SWING[k].time; if (m && !n) { *first = h[0]; *when = t; }
+            if (m) { const Vec3 e = v3add(game_player(g, 0, 0), v3(0, 1.3f, 0)), w = v3sub(h[0].at, e); const float l = sqrtf(v3dot(w, w)); behind += level_raycast(&L, e, v3scale(w, 1 / l), l, 0) < l - 0.06f; } n += m; } else if (t > 0) break;
+    }
+    return n;
+}
+static void swings(void)
+{
+    static const int FPS[6] = { 480, 120, 60, 40, 30, 20 }; const Prop d = *dummy_at(0), d1 = *dummy_at(1); const float gy = level_ground(&L, d.x, d.z, d.y, 0.42f); int bad = 0, twice = 0; Hit h = { { 0 } }; float when = 0;
+    for (int k = 0; k < 4; k++) {
+        float reach[6], t0 = 9, t1 = 0, y0 = 9, y1 = 0;                  // the longest reach, straight ahead and a little to the side; when and where a blow lands from a middling distance
+        for (int f = 0; f < 6; f++) {
+            reach[f] = 0; for (int i = 0; i < 90; i++) { const float r = 0.70f + 0.03f * i; const int n = blows(v3(d.x, gy + 0.1f, d.z + r), PI_F, k, FPS[f], &h, &when); if (n) reach[f] = r; twice += n > 1; if (!n && r < 1.3f) bad++; if (n && i == 14) { t0 = fminf(t0, when); t1 = fmaxf(t1, when); y0 = fminf(y0, h.at.y - gy); y1 = fmaxf(y1, h.at.y - gy); } }
+        }
+        float lo = 9, hi = 0; for (int f = 0; f < 6; f++) { lo = fminf(lo, reach[f]); hi = fmaxf(hi, reach[f]); }
+        static const char *const N[4] = { "quick 1", "quick 2", "quick 3", "heavy" }; char s[64]; snprintf(s, 64, "%s reaches as far at any rate", N[k]); check(s, hi - lo < 0.07f && lo > 1.5f, "%.2f .. %.2f m, 20 to 480 frames a second", lo, hi);
+        check("  and strikes the same place", y1 - y0 < 0.12f, "%.2f .. %.2f m up", y0, y1); check("  at the same time", t1 - t0 < 0.055f && t0 >= SWING[k].hit0 * SWING[k].time, "%.3f .. %.3f s into it", t0, t1);
+    }
+    check("near enough, a swing always hits", bad == 0, "%.0f missed", bad, 0); check("  and never twice", twice == 0, "%.0f", twice, 0);
+    // a dummy on the other side of a wall
+    srand(5); int tries = 0, thru = 0, open = 0; const Hit *hp;
+    for (int i = 0; i < 60000 && tries < 500; i++) {
+        const int in = i & 1; Vec3 p = in ? v3(0.9f + rnd() * 6.2f, 2.4f, -110 + rnd() * 3.3f) : v3(-1 + rnd() * 10, 2.4f, -112 + rnd() * 9); p.y = level_ground(&L, p.x, p.z, p.y, 0.42f); const Vec3 p0 = p; level_collide(&L, &p, 0.3f, 1.8f); if (gap(p, p0) > 1e-3f || inside(v3(p.x, p.y + 1, p.z), 0.3f)) continue;
+        const float a = rnd() * 6.283f, r = 0.7f + rnd() * 0.9f; const Vec3 q = v3(p.x + r * sinf(a), p.y, p.z + r * cosf(a)); if (inside(v3(q.x, q.y + 1, q.z), 0.1f) || fabsf(level_ground(&L, q.x, q.z, p.y, 0.42f) - p.y) > 0.4f) continue;
+        int hid = 1; const Vec3 e = v3(p.x, p.y + 1.3f, p.z); for (int y = 0; y < 5; y++) for (int s = -1; s < 2; s++) { const Vec3 w = v3sub(v3(q.x + s * 0.25f * cosf(a), q.y + 0.2f + 0.35f * y, q.z - s * 0.25f * sinf(a)), e); const float l = sqrtf(v3dot(w, w)); if (level_raycast(&L, e, v3scale(w, 1 / l), l, 0) > l - 0.02f) hid = 0; }
+        if (!hid && open > 200) continue;
+        *dummy_at(0) = (Prop){ q.x, q.y + 0.1f, q.z, 0, PROP_DUMMY }; *dummy_at(1) = (Prop){ 300, 0, 300, 0, PROP_DUMMY }; float tt; Hit hh; const int n = blows(p, a, (i >> 1) % 4, i & 4 ? 30 : 60, &hh, &tt); if (hid) { tries++; thru += n > 0; } else       // thru: hidden when the swing began; he may have stepped into a doorway since
+         open += n > 0;
+    }
+    *dummy_at(0) = d; *dummy_at(1) = d1; check("no blow goes through a wall", behind == 0 && thru < 12 && tries > 100 && open > 100, "%.0f, and %.0f stepped round a corner", behind, thru);
+    // one after another
+    int seq[16], ns = 0, tired, ok = 1; float t = 0, at[16]; Game *g = start(); game_place(g, v3(9, 1, -98), 1.4f); steps(g, NONE, 0.2f, 60); { int was = 0; for (int i = 0; i < 60 * 3.2f; i++, t += 1 / 60.0f) { game_update(g, i % 7 == 0 && i < 90 ? &QUICK : &NONE, 1 / 60.0f); const int a = act_of(g); if (a != was && ns < 16) { at[ns] = t; seq[ns++] = a; } was = a; } }
+    ok = ns >= 4 && seq[0] == CLIP_QUICK1 && seq[1] == CLIP_QUICK2 && seq[2] == CLIP_QUICK3 && seq[3] == 0; check("pressing R1 on and on chains three", ok, "second after %.2f s, third after %.2f s", ns > 1 ? at[1] - at[0] : 0, ns > 2 ? at[2] - at[1] : 0);
+    game_rest(g); game_update(g, &QUICK, 1 / 60.0f); const float s1 = stam(g, &tired); steps(g, NONE, 1, 60); ok = !act_of(g); game_rest(g); game_update(g, &HEAVY, 1 / 60.0f); const float s2 = stam(g, &tired); check("a swing costs its stamina", ok && fabsf(s1 - 80) < 0.1f && fabsf(s2 - 65) < 0.1f, "%.0f and %.0f left", s1, s2); steps(g, NONE, 2, 60);
+    { const Input go = { 0, 1, 0, 0, 1 }, off = { 0, 1 }; int cut = 0, rolled = 0; float len = 0; game_rest(g); game_update(g, &HEAVY, 1 / 60.0f);       // running and rolling do not call it off; a roll pressed near the end follows
+      for (int i = 0; i < 120; i++) { const float e = i / 60.0f; game_update(g, e > 0.3f && e < 0.4f ? &go : e > 1.12f && e < 1.2f ? &go : &off, 1 / 60.0f); const int a = act_of(g); if (a == CLIP_HEAVY) len = e; if (a == CLIP_ROLL) { rolled = 1; if (e < 1.25f) cut = 1; } }
+      check("a swing cannot be called off", !cut && len > 1.24f, "%.2f s", len, 0); check("  a roll pressed near its end follows", rolled, "", 0, 0); }
+    steps(g, NONE, 1, 60); for (int i = 0; i < 8 && !(stam(g, &tired), tired); i++) { game_update(g, &HEAVY, 1 / 60.0f); while (act_of(g)) game_update(g, &NONE, 1 / 60.0f); } game_update(g, &QUICK, 1 / 60.0f); check("out of breath: no swinging", tired && !act_of(g), "", 0, 0);
+    // a blow holds everything for a moment, and the dummy rocks and comes to rest; the same at any frame rate
+    float top[2] = { 0 }, still[2] = { 0 }, last[2] = { 0 }; for (int f = 0; f < 2; f++) { const int fps = f ? 60 : 30; g = start(); game_place(g, v3(d.x, gy + 0.1f, d.z + 1.1f), PI_F); steps(g, NONE, 0.2f, fps); game_update(g, &HEAVY, 1.0f / fps); float c0 = -1; for (int i = 0; i < 5 * fps; i++) { game_update(g, &NONE, 1.0f / fps); const float ct = ((struct GameView *)g)->chr.mv.clip_t, dc = ct - c0; if (act_of(g) && ct < 0.999f && dc < 0.99f / fps / 1.3f) still[f] += 1.0f / fps - dc * 1.3f; c0 = ct; const Vec3 q = dummy_lean(0); const float e = hypotf(q.x, q.z); top[f] = fmaxf(top[f], e); if (e > 0.01f) last[f] = i / (float)fps; } }
+    check("a blow stands still for a moment", fabsf(still[0] - SWING[3].stop) < 0.02f && fabsf(still[1] - SWING[3].stop) < 0.02f, "%.3f and %.3f s", still[0], still[1]); check("the dummy rocks", top[0] > 0.08f && fabsf(top[0] - top[1]) < 0.02f, "its top moves %.2f and %.2f m", top[0], top[1]); check("  and comes to rest", last[0] < 3.5f && fabsf(last[0] - last[1]) < 0.15f, "after %.1f and %.1f s", last[0], last[1]);
+    // anywhere, out of every pace: not into walls, not over the jetty's edge, no jerks, blade and boots out of the ground
+    static const float R[4][5] = { { 0.9f, -110.0f, 7.1f, -106.7f, 2.4f }, { 0.6f, -104.6f, 6.0f, -103.8f, 2.4f }, { -12.6f, -97.0f, -11.4f, -66.0f, 0.8f }, { -20, -118, 14, -96, -1 } }; int n = 0, in_ = 0, wet = 0; float knee[2] = { 0 }, slip = 0, tip = 9, hips = 0, sole = 0; srand(12); (void)hp;
+    for (int i = 0; i < 1600; i++) {
+        const float *q = R[i % 4]; Vec3 p = v3(q[0] + rnd() * (q[2] - q[0]), 0, q[1] + rnd() * (q[3] - q[1])); p.y = q[4] < 0 ? level_height(&L, p.x, p.z) + 0.1f : q[4]; Vec3 c = p; c.y = level_ground(&L, p.x, p.z, p.y, 0.42f); const Vec3 c0 = c; level_collide(&L, &c, 0.3f, 1.8f); if (gap(c, c0) > 1e-3f || inside(v3(c.x, c.y + 1, c.z), 0.3f) || c.y < L.h->min_ground) continue;
+        const int f = i >> 2 & 1, fps = f ? 60 : 30, pace = i >> 3 & 3; g = start(); game_place(g, c, rnd() * 6.283f); const float a = rnd() * 6.283f; Input go = { sinf(a), cosf(a) }; go.run = pace == 2; if (pace == 1 || pace == 2) steps(g, go, 0.5f, fps); if (pace == 3) { press_for(g, go, 0.1f, fps); steps(g, NONE, 0.4f, fps); }
+        go.run = 0; Chr *C = &((struct GameView *)g)->chr; Vec3 k0[2] = { { 0 } }, l0[2] = { { 0 } }; int pl[2] = { 0, 0 }, air = 0; float yaw0 = 0; const int heavy = i >> 5 & 1; n++; game_update(g, heavy ? &HEAVY : &QUICK, 1.0f / fps); int first = 1;
+        for (int j = 0; j < 3.2f * fps; j++) {
+            const Input in = { go.lx * (j < 8), go.ly * (j < 8), .quick = !heavy && j == fps / 3 }; game_update(g, &in, 1.0f / fps); const Vec3 e = game_player(g, 0, 0); if (inside(v3(e.x, e.y + 1, e.z), 0)) in_++; if (i % 4 == 2 && c.y > 0.74f && e.y < 0.6f && e.z > -91) wet++;
+            float yaw; game_player(g, &yaw, 0); const Vec3 pp = seen_pos(g); if (act_of(g) >= CLIP_QUICK1) { Vec3 x, y; sword_line(C, &x, &y); if (q[4] < 0 || q[4] > 2) tip = fminf(tip, y.y - level_ground(&L, y.x, y.z, e.y, 0.42f) + (fabsf(level_ground(&L, y.x, y.z, e.y, 0.42f) - e.y) > 0.25f)); }
+            for (int s = 0; s < 2; s++) { const int b = s ? B_SHINR : B_SHINL; Vec3 w = v3sub(C->wp[b], pp); const float cy = cosf(yaw), sy = sinf(yaw); w = v3(w.x * cy - w.z * sy, w.y, w.x * sy + w.z * cy); const Vec3 kd = v3sub(w, k0[s]); if (!first && !air && fabsf(yaw - yaw0) < 0.3f) knee[f] = fmaxf(knee[f], sqrtf(v3dot(kd, kd))); k0[s] = w;
+                const Foot *F = &C->foot[s]; const Vec3 ball = v3add(C->wp[s ? B_TOER : B_TOEL], v3(0, 0, 0)); if (C->ik > 0.99f && F->planted == 2 && pl[s] == 2 && act_of(g) >= CLIP_QUICK1) slip = fmaxf(slip, gap(ball, l0[s])); pl[s] = F->planted; l0[s] = ball; sole = fminf(sole, C->wp[s ? B_TOER : B_TOEL].y - 0.028f - level_ground(&L, ball.x, ball.z, e.y, 0.42f)); }
+            yaw0 = yaw; first = 0; air = ((struct GameView *)g)->vy != 0 ? fps / 4 : air > 0 ? air - 1 : 0; hips = fmaxf(hips, C->drop);
+        }
+    }
+    check("no swing ends in a wall", in_ == 0 && n > 900, "%.0f frames inside, %.0f swings", in_, n); check("  nor off the jetty into the water", wet == 0, "%.0f", wet, 0);
+    check("knees do not jerk in a swing, 60 fps", knee[1] < 0.15f, "worst %.1f cm in one frame", knee[1] * 100, 0); check("  30 fps", knee[0] < 0.21f, "worst %.1f cm", knee[0] * 100, 0); check("a planted foot stays where it is", slip < 0.05f, "worst %.1f cm in one frame", slip * 100, 0); check("the point stays above the ground", tip > -0.05f, "lowest %.2f m", tip, 0); printf("info  toes at the lowest %.1f cm\n", sole * 100);
+}
 int main(int c, char **v)
 {
     FILE *f = c > 1 ? fopen(v[1], "rb") : 0; if (!f) { puts("no level.bin"); return 2; }
     fseek(f, 0, SEEK_END); long n = ftell(f); rewind(f); void *b; if (posix_memalign(&b, 128, n + 128) || fread(b, 1, n, f) != (size_t)n || !level_init(&L, b)) { puts("cannot use level.bin"); return 2; }
     fclose(f);
+    if (c > 2 && !strcmp(v[2], "swings")) { swings(); printf(fails ? "%d CHECKS FAILED\n" : "ALL CHECKS PASSED\n", fails); return fails != 0; }
     if (c > 2) { verbose = c > 3 ? atoi(v[3]) : 1; Walk w = walk(start(), &L, atoi(v[2]), 300, inside, pick, trunk); printf("%d jumps, worst %.2f, hidden %.1f%%, off %d, behind %d of %d\n", w.pops, w.jump, w.hid * 100, w.off, w.occl, w.frames); return 0; }
     static const int SEEDS[8] = { 5, 1, 2, 3, 77, 1234, 4242, 9001 }; walks(start, &L, SEEDS, 8, inside, pick, trunk, "in a trunk");
     knees(); locks(); dodges(); drops();
