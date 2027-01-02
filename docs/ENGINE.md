@@ -88,7 +88,7 @@ Everything goes through one VIF1 DMA chain built by the EE each frame.
   portal can be seen. The lake mirror pass is skipped when no water can be seen.
 - **Post.** Bloom (downsample, blur, add), eye adaptation (framebuffer gain eased between zones), vignette.
 - **Character.** Lit from probes plus the sun with a tonemap table, a specular/rim term, and a shadow.
-- **Sword** (`sword.c`). Built in code, sits in the right hand's bone. Each vertex mirrors the light probe and the sun, so the steel glints as it turns.
+- **Sword** (`sword.c`). A longsword built in code, sits in the right hand's bone. Points that share a place and a direction are lit once. Each vertex mirrors the light probe and the sun, so the steel glints as it turns.
 - **Swings.** `SWING` in `tune.h` holds times, stamina, damage, step length and the part of the swing that cuts. `clips.py` reads the same table and
   makes the clips from the path of the sword: the arm is solved to follow it. In a swing the feet are planted as in a walk; in a roll the clip moves them.
 - **Hits** (`swing_cut` in `game.c`). Between two frames the blade is moved along an arc in small steps, only within the cutting part of the swing, and tested
