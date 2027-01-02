@@ -138,6 +138,19 @@ static void dodges(void)
     }
     sheet_end("dodge");
 }
+// Struck from the front, from behind, and for the last time: 16 pictures each, from his right and from the front.
+static void hurts(void)
+{
+    for (int k = 0; k < 3; k++) {
+        static const char *const N[3] = { "flinch_front", "flinch_behind", "death" }; sheet_begin(8, 4, 230, 260);
+        for (int v = 0; v < 2; v++) {
+            const Input none = { 0 }; Game *g = fresh(v3(0, 0, -1), 0); run(g, none, 0.5f); game_hurt(g, v3(0, 0, k == 1 ? 1 : -1), k == 2 ? 100 : 25);
+            const float T = k == 2 ? 1.75f : 0.60f, Y = v ? 2.5f : -1.5708f;
+            for (int i = 0; i < 16; i++) { const Vec3 p = game_player(g, 0, 0); shot(g, look(v3(p.x, 0.95f, p.z + (k == 2 ? 0.3f : 0)), Y, -0.10f, 4.4f), 230, 260, 0.50f, i % 8, v * 2 + i / 8); run(g, none, T / 16); }
+        }
+        sheet_end(N[k]);
+    }
+}
 // The swings, 16 pictures each: two rows from his right, two from the front. The three quick ones follow each other.
 static void swings(void)
 {
@@ -157,7 +170,7 @@ static void swings(void)
 }
 static void sheets(int all)
 {
-    swings(); if (!all) return;
+    swings(); hurts(); if (!all) return;
     strafes(); dodges();
     Input none = { 0 }, walk = { 0, 1, 0, 0, 0 }, go = { 0, 1, 0, 0, 1 }, slow = { 0, 0.35f, 0, 0, 0 }; Game *g = fresh(v3(0, 0, 8), 0); run(g, none, 1);
     sheet_begin(6, 2, 250, 420);

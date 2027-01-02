@@ -243,10 +243,21 @@ ACTIONS = {
         (0.68,   14,  16,  -2,  44,  16,  54,  46,   0,   26,  52, 22, 0.012),
         (0.82,   18,  18,   0,  54,  34,  72,  66,   2,   16,  46, 18, 0),
         (1.00,   10,  10,   0,  36,  18,  46,  40,   2,    8,  34, 13, 0)]),
+    'death': dict(time=1.70, keys=[                          # a jolt, down on the knees, a moment there, then forwards onto the chest
+        (0.00,    3,   4,   4,  10,   6,  16,  14,   0,    4,  34, 12, 0),
+        (0.09,   -5, -14, -12,  12,   6,  34,  30,   4,  -12,  30, 22, 0),
+        (0.24,    2,  16,  22,  26,  20,  84,  78, -16,   10,  44, 20, 0),
+        (0.33,    5,  26,  34,  10,   6, 100,  96, -40,   12,  34, 14, 0),
+        (0.48,    9,  30,  40,  12,   8, 101,  97, -42,   14,  26, 12, 0),
+        (0.66,   44,  22,  16,  10,   4,  72,  66, -44,    8,  22, 28, 0),
+        (0.78,   84,   4,  -8,   2,   0,  20,  14, -46,  -10,  10, 42, 0),
+        (0.86,   84,   6,  -4,   4,   0,  10,   5, -56,  -14,   6, 46, 0),
+        (1.00,   86,   4,  -2,   2,   0,  5,   2, -58,  -13,   6, 46, 0)]),
 }
 BODY = [('head', (0, 0.10, 0.01), 0.115), ('neck', (0, 0.02, -0.01), 0.075), ('spine2', (0, 0.19, -0.03), 0.090), ('spine2', (0.10, 0.12, -0.03), 0.080), ('spine2', (-0.10, 0.12, -0.03), 0.080), ('spine2', (0, 0.02, -0.01), 0.090), ('spine1', (0, 0, -0.01), 0.085),
         ('pelvis', (0.06, -0.02, -0.03), 0.105), ('pelvis', (-0.06, -0.02, -0.03), 0.105)] + [x for s in 'LR' for x in (('uarm' + s, (0, 0, 0), 0.070), ('farm' + s, (0, 0, 0), 0.050), ('hand' + s, (0, 0, 0), 0.040), ('fing' + s, (0, -0.03, 0), 0.030),
         ('shin' + s, (0, 0, 0.01), 0.065), ('foot' + s, (0, -0.045, -0.02), 0.050), ('toe' + s, (0, 0.0, 0.04), 0.028))]
+FRONT = [('spine2', (0, 0.12, 0.03), 0.105), ('spine1', (0, 0.02, 0.03), 0.105), ('pelvis', (0, -0.02, 0.02), 0.115), ('shinL', (0, 0, 0.0), 0.072), ('shinR', (0, 0, 0.0), 0.072)]      # what he lies on when he falls forwards
 def action(name, info):
     v = ACTIONS[name]; K = np.array(v['keys'], float); f = PchipInterpolator(K[:, 0], K[:, 1:]); fr = []
     for i in range(NF):
@@ -257,9 +268,10 @@ def action(name, info):
             a = arm(-am, ou, el, 24 * D, -10 * D, 4 * D, 40 * D)
             if sd == 'R':                                    # rolling, the blade points to the side: it goes round with him without touching the ground
                 ch = rx(turn + curl); w = np.clip(np.sin(np.pi * np.clip(i / (NF - 1), 0, 1)) * 2.2, 0, 1) if name == 'roll' else 0; a = arm(-am, ou + 14 * D * w, el, (24 - 34 * w) * D, -10 * D, 0, 0)
+                if name == 'death': a = carry(ch, arm(-am, ou + 6 * D, el, 16 * D, -10 * D, 0, 0), (lambda k: np.array([-0.30, 0.20, 0.95]) * (1 - k) + np.array([-0.93, 0.02, 0.10]) * k)(np.clip((turn / D - 15) / 60, 0, 1)), 110 * D); loc.update({n[:-1] + sd: mirror(R) for n, R in a.items()}); continue      # the blade comes to lie flat
                 out, low = np.array([-1.0, 0.0, 0.0]), ch @ np.array([-0.1, 0.25, 0.96]); a = carry(ch, a, out * w + low * (1 - w) if name == 'roll' else (-0.12, 0.25, 0.96), 150 * D * w + 45 * D * (1 - w))
             for n, R in a.items(): loc[n[:-1] + sd] = R if sd == 'L' else mirror(R)
-        Rw, P = fk([loc[n] for n in NAMES], np.zeros(3)); low = min((P[B[b]] + Rw[B[b]] @ np.array(o))[1] - r for b, o, r in BODY)
+        Rw, P = fk([loc[n] for n in NAMES], np.zeros(3)); low = min((P[B[b]] + Rw[B[b]] @ np.array(o))[1] - r for b, o, r in BODY + (FRONT if name == 'death' else []))
         mid = np.mean([P[B[b]][2] for b in ('pelvis', 'spine2', 'head', 'shinL', 'shinR', 'footL', 'footR')])      # stays over the player's place
         fr.append([loc, low, mid, air])
     low, mid = (np.array([x[j] for x in fr]) for j in (1, 2)); ker = np.array([1, 2, 1]) / 4
@@ -279,6 +291,9 @@ def tune():
     t = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../src/tune.h')).read(); t = t[t.index('SWING[4] = {'):]; t = t[:t.index('};')]
     k = ('time', 'stamina', 'damage', 'step', 'm0', 'm1', 'hit0', 'hit1', 'next', 'stop'); return [dict(zip(k, (float(x.rstrip('f')) for x in r.split(',')))) for r in re.findall(r'\{ ([^{}]*) \}', t)]
 TUNE = tune()
+def tune_flinch():
+    t = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../src/tune.h')).read(); t = t[t.index('FLINCH[2] = {'):]; t = t[:t.index('};')]
+    return [dict(zip(('time', 'step', 'm0', 'm1'), (float(x.strip().rstrip('f')) for x in r.split(','))), hit0=0.1, hit1=0.3) for r in re.findall(r'\{ ([^{}]*) \}', t)]
 def root(v, t): x = np.clip((t - v['m0']) / (v['m1'] - v['m0']), 0, 1); return v['step'] * x * x * (3 - 2 * x)
 IL, IR = (0.112, 0.025, 10), (-0.112, -0.065, 14)               # the feet of the idle clip
 R1, R2 = root(TUNE[0], TUNE[0]['next']), root(TUNE[1], TUNE[1]['next'])
@@ -309,9 +324,21 @@ SWINGS = {
         body=[(0.00, 3, 1, -1, 3, 0, 0, 0), (0.16, -10, 1, -20, 0, -3, 3, -2), (0.32, -12, -3, -20, -13, -3, 1, -1), (0.44, -12, -4, -20, -17, -3, 1, -1), (0.53, 0, 8, -2, 12, 0, 8, 0), (0.60, 10, 16, 13, 32, 2, 8, 0), (0.74, 9, 14, 12, 30, 2, 6, 0), (1.00, 3, 1, -1, 3, 0, 0, 0)],
         off=[(0.0, 2, 9, 20, 9), (0.22, -50, 22, 40, 16), (0.44, -72, 26, 30, 10), (0.54, 6, 26, 40, 4), (0.62, 44, 24, 34, 0), (0.75, 40, 22, 34, 2), (1.0, 2, 9, 20, 9)]),
 }
+FL = tune_flinch(); F0, F1 = FL[0]['step'], FL[1]['step']
+# Struck: the same kind of clip as a swing, the sword arm is thrown about instead of leading.
+FLINCHES = {
+    'flinch_f': dict(n=24, feet=dict(L=(IL, [(0.44, 0.84, 0.112, 0.025 + F0, 10)]), R=(IR, [(0.02, 0.40, -0.125, -0.065 + F0, 18)])),
+        sword=[(0.00, *REST), (0.16, (-0.40, 1.02, 0.18), (-0.50, 0.46, 0.72)), (0.34, (-0.46, 0.98, 0.10), (-0.66, 0.28, 0.66)), (0.62, (-0.36, 0.92, 0.18), (-0.30, 0.12, 0.92)), (1.00, *REST)],
+        body=[(0.00, 3, 1, -1, 3, 0, 0, 0), (0.16, -6, -7, -18, -17, -6, 3, 0), (0.32, -8, -2, -20, -9, -6, 9, 1), (0.60, -2, 5, -8, 11, -2, 7, 1), (1.00, 3, 1, -1, 3, 0, 0, 0)],
+        off=[(0.0, 2, 9, 20, 9), (0.18, -44, 34, 46, 4), (0.36, -30, 36, 58, 8), (0.64, -4, 20, 40, 10), (1.0, 2, 9, 20, 9)]),
+    'flinch_b': dict(n=24, feet=dict(L=(IL, [(0.46, 0.86, 0.112, 0.025 + F1, 10)]), R=(IR, [(0.04, 0.42, -0.110, -0.065 + F1, 10)])),
+        sword=[(0.00, *REST), (0.16, (-0.36, 0.98, 0.10), (-0.34, 0.50, 0.78)), (0.36, (-0.34, 0.90, 0.30), (-0.20, -0.06, 0.97)), (0.62, (-0.30, 0.88, 0.28), (-0.12, 0.02, 0.98)), (1.00, *REST)],
+        body=[(0.00, 3, 1, -1, 3, 0, 0, 0), (0.13, 4, 9, 8, -9, 3, 2, 0), (0.34, 8, 14, 14, 27, 5, 9, 0), (0.60, 6, 9, 8, 20, 2, 7, 0), (1.00, 3, 1, -1, 3, 0, 0, 0)],
+        off=[(0.0, 2, 9, 20, 9), (0.15, 34, 24, 30, 0), (0.36, -38, 26, 44, 8), (0.64, -14, 18, 36, 10), (1.0, 2, 9, 20, 9)]),
+}
 FLIPV = np.array([-1.0, 1, 1])
-def swing(name, info, row):
-    v, T = SWINGS[name], TUNE[row]; n = v['n']; ts = np.arange(n) / (n - 1)
+def swing(name, info, v, T):
+    n = v['n']; ts = np.arange(n) / (n - 1)
     vec = lambda k: PchipInterpolator([x[0] for x in k], [np.ravel([y for y in x[1:]]) if np.ndim(x[1]) == 0 else np.concatenate(x[1:]) for x in k])
     S, Bd, Of = vec(v['sword']), vec(v['body']), vec(v['off'])
     grip = S(ts)[:, :3]; point = S(ts)[:, 3:]; point = point / np.linalg.norm(point, axis=1)[:, None]
@@ -371,7 +398,7 @@ def swing(name, info, row):
 def build():
     info = []; out = [idle(info)]
     for k, v in GAITS.items(): v['name'] = k; out.append(gait(v, info))
-    out += [strafe(k, info) for k in STRAFES] + [action(k, info) for k in ACTIONS] + [swing(k, info, i) for i, k in enumerate(SWINGS)]
+    out += [strafe(k, info) for k in STRAFES] + [action(k, info) for k in ACTIONS] + [swing(k, info, v, TUNE[i]) for i, (k, v) in enumerate(SWINGS.items())] + [swing(k, info, v, FL[i]) for i, (k, v) in enumerate(FLINCHES.items())]
     for c in out:                                             # to arrays, quaternions made continuous in time
         q = np.array([[quat(f[0][n]) for n in NAMES] for f in c['frames']])
         for i in range(1, len(q)): s = np.sign((q[i] * q[i - 1]).sum(-1)); q[i] *= np.where(s == 0, 1, s)[:, None]

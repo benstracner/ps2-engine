@@ -20,14 +20,15 @@ Owner's setup: MacBook Air M1 with PCSX2. No real PS2 yet (may get one), so stay
   again in 2.5 s after a 0.5 s pause; at zero no running or rolling until 20 are back; a roll is 3 m in 0.65 s, safe for its first half.
   The owner has played and liked all three. The bar shows no "just spent" segment (the owner had it removed).
 - **Combat plan, part 2** (approved 2026-12-29), in this order: (1) sword and swings, (2) hits on the dummies (rock, sparks, short freeze),
-  **stop for the owner to play** (1 and 2 built 2026-12-29; the owner likes them. On 2027-01-01 the owner asked for a shorter longsword after a photo: black leather and wire grip, wheel pommel, long flared guard, three grooves; carried pointing ahead, about 90 degrees to the body with a slight rise: not sagging, not upright), (3) health, flinching, death, fade and restart on the jetty, (4) room for a second character in the
+  **stop for the owner to play** (1 and 2 built 2026-12-29; the owner likes them. On 2027-01-01 the owner asked for a shorter longsword after a photo: black leather and wire grip, wheel pommel, long flared guard, three grooves; carried pointing ahead, about 90 degrees to the body with a slight rise: not sagging, not upright), (3) health, flinching, death, fade and restart on the jetty (built 2027-01-01, not yet played by the owner; **Triangle and Square are stand-ins**
+  for the enemy's two blows, `app_test_blow`: remove them in step 5), (4) room for a second character in the
   character code, cheaper at a distance, (5) one enemy swordsman, **stop again**. R1 quick swing (chains to three), R2 heavy overhead; L1 and L2
   stay free for block and parry. A swing cannot be cancelled; a roll pressed near its end follows. Start values: quick 20 stamina, 25 damage,
   0.8 s; heavy 35, 60, 1.3 s; enemy slash 25, 0.9 s; enemy overhead 45, 1.6 s; 100 health each. Enemy: near the dummies, sees 10 m, circles, two
   attacks with an opening after each, goes home at 20 m, stays outdoors, looks like the player in other colours. Red health bar above the
   stamina bar. Hits test the area the blade sweeps between frames. Not in it: blocking, sound (suggested next), healing, path finding.
 - The jetty: over dry land the player drops off its sides (walking, running or rolling); over water an invisible wall stays until water
-  is planned (decided 2026-12-29). HUD: stamina bar top left with a mark every 10 points, FPS counter (ours, Select) top right.
+  is planned (decided 2026-12-29). HUD top left: red health bar, below it the stamina bar with a mark every 10 points; both hidden while full; FPS counter (ours, Select) top right.
 - Textures come from Poly Haven (CC0). Pulling free-use images from the web is fine with the owner. The GitHub repo is
   public, so use only CC0 or similarly free sources and record where each file came from.
 - **Frame rate: a stable 30 FPS or better, everywhere.** This is a hard floor, not an average (decided 2026-12-26).
@@ -37,7 +38,7 @@ Owner's setup: MacBook Air M1 with PCSX2. No real PS2 yet (may get one), so stay
 | Path | What it is |
 |---|---|
 | `engine/` | The engine: VU1 microcode, renderer, packer, player and camera. Design and contracts: `docs/ENGINE.md` |
-| `engine/src/tune.h` | Every number that sets the feel of the game (lock-on, dodge, stamina, swings). After changing a swing's step, m0, m1 or next: `engine/tools/chr/build_chr.py clips` |
+| `engine/src/tune.h` | Every number that sets the feel of the game (lock-on, dodge, stamina, swings, health, flinching, death). After changing a swing's or a flinch's step, m0, m1 or next: `engine/tools/chr/build_chr.py clips` |
 | `levels/lakehouse/` | The first level: the study as a cabin on the lakeshore (tools, bake, packed `data/level.bin`) |
 | `tools/pcsx2/ps2test.sh` | Boots an ELF in a private PCSX2 profile, prints timings, saves screenshots (about 6 s) |
 | `env.sh`, `setup_mac.sh`, `run.sh` | Toolchain paths, one-time Mac setup, boot in PCSX2 |
@@ -50,7 +51,7 @@ make -C engine pack       # after a level change: level contract files -> level.
 ./run.sh                  # play it in PCSX2
 tools/pcsx2/ps2test.sh engine/build/lakehouse.elf /tmp/out 50 tour shots   # speed and pictures of the standard views
 tools/pcsx2/ps2test.sh engine/build/lakehouse.elf /tmp/out2 60 walk        # scripted walk, worst frame
-engine/tools/chr/run_tests.sh /tmp/chr                                     # controls, feet, knees, camera, lock-on, dodge, stamina, jetty, swing checks (15 s)
+engine/tools/chr/run_tests.sh /tmp/chr                                     # controls, feet, knees, camera, lock-on, dodge, stamina, jetty, swing, health checks (15 s)
 ```
 - After `make -C levels/lakehouse bake`, run `make -C engine pack` and `make -C engine`. Rebaking is deterministic on one machine.
 - **The PC renderer is not proof that the ELF works.** It reads the vertex stream and skips the DMA, GIF tags,

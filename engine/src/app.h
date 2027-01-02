@@ -12,6 +12,7 @@ typedef struct {
 int  app_init(App *a, const void *level_bin);                 // 0 = bad level data
 void app_update(App *a, const Input *in, float dt);
 u32  app_draw(App *a, QW *buf, u32 qw, int back, u32 fps10);  // returns the length of the DMA chain
+void app_test_blow(App *a, float damage);                     // for trying out health: one of the enemy's blows, without the enemy
 void app_view(App *a, Vec3 pos, float yaw, float pitch);      // fixed camera, everything settled
 const char *app_figure(App *a, int k, Vec3 *cam, float *yaw, float *pitch);   // places the character for test view k, 0 = no more
 void app_walk_start(App *a);

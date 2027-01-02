@@ -68,8 +68,8 @@ def main():
     print('%d vertices, %d triangles, %d bones + %d half joints, height %.3f m' % (len(P), len(T), NB, len(HALF), P[:, 1].max()))
 
 def clip_defs(clips):
-    return ['#define CHR_NCLIPS %d' % len(clips), '#define CHR_NGAIT %d           // idle and the forward gaits, slowest first; the clips after them walk in other directions' % (len(clips) - len(CL.STRAFES) - len(CL.ACTIONS) - len(CL.SWINGS)),
-        '#define CHR_NLOCO %d          // the clips after these are actions that play once' % (len(clips) - len(CL.ACTIONS) - len(CL.SWINGS)),
+    return ['#define CHR_NCLIPS %d' % len(clips), '#define CHR_NGAIT %d           // idle and the forward gaits, slowest first; the clips after them walk in other directions' % (len(clips) - len(CL.STRAFES) - len(CL.ACTIONS) - len(CL.SWINGS) - len(CL.FLINCHES)),
+        '#define CHR_NLOCO %d          // the clips after these are actions that play once' % (len(clips) - len(CL.ACTIONS) - len(CL.SWINGS) - len(CL.FLINCHES)),
         *('#define CHR_%s { %.5ff, %.5ff, %.5ff }%s' % (n, *(np.array(v) * [-1, 1, 1]), c) for n, v, c in (('GRIP', CL.GRIP0, '      // the sword in the right hand, bind pose: middle of the fist,'), ('BLADE', CL.BLADE0, '      // where the blade points,'), ('EDGE', CL.EDGE0, '      // and its edge')))]
 def clip_enum(clips): return 'enum { %s };' % ', '.join('CLIP_' + c['name'].upper() for c in clips)
 def clip_lines(clips):

@@ -9,11 +9,11 @@ lv=../../../levels/lakehouse/data/level.bin; cc -std=gnu11 -O2 -g -Wall -Wno-mis
 from PIL import Image
 for i, n in enumerate(('chr_body', 'chr_head', 'dummy', 'sword')): open('build/tex%d.raw' % i, 'wb').write(Image.open('out/' + n + '.png').tobytes())"
 ok=0
-if [ $what != sheets ] && [ $what != swings ]; then       # three programs side by side, printed one after the other
-  ./build/test checks > build/out1 & a=$!; b=; d=
-  if [ -f $lv ]; then ./build/test_level $lv > build/out2 & b=$!; ./build/test_level $lv swings > build/out3 & d=$!; fi
+if [ $what != sheets ] && [ $what != swings ]; then       # four programs side by side, printed one after the other
+  ./build/test checks > build/out1 & a=$!; b=; d=; e=
+  if [ -f $lv ]; then ./build/test_level $lv > build/out2 & b=$!; ./build/test_level $lv swings > build/out3 & d=$!; ./build/test_level $lv hurts > build/out4 & e=$!; fi
   wait $a || ok=1; cat build/out1
-  [ -z "$b" ] || { wait $b || ok=1; echo "      the walk in $lv"; cat build/out2; wait $d || ok=1; echo "      swings in $lv"; cat build/out3; }
+  [ -z "$b" ] || { wait $b || ok=1; echo "      the walk in $lv"; cat build/out2; wait $d || ok=1; echo "      swings in $lv"; cat build/out3; wait $e || ok=1; echo "      health in $lv"; cat build/out4; }
 fi
 [ $what = checks ] || { ./build/test sheets "$out" $([ $what = swings ] && echo swings) && "$py" - "$out" <<'P'
 import glob, os, sys

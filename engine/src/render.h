@@ -70,6 +70,8 @@ Fx  *fx_create(const Level *l);
 void fx_update(Fx *f, float dt);
 void fx_draw(Fx *f, Renderer *r);
 void hud_stamina(Renderer *r, float v, float show, int tired);
+void hud_health(Renderer *r, float v, float show);
+void hud_fade(Renderer *r, float v);                                          // 1 = black
 void fx_sparks(Fx *f, Vec3 at, Vec3 way, float damage);              // a blow landed
 void fx_marker(Fx *f, Renderer *r, Vec3 at);                  // the light on a locked target
 float fx_flicker(const Fx *f);

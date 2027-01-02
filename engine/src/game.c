@@ -16,7 +16,8 @@
 #define PITCH_MIN  -1.05f             // looking down on the player
 #define PITCH_MAX   0.60f
 
-enum { ACT_MOVE, ACT_STRAFE, ACT_ROLL, ACT_BACK, ACT_SWING };       // what the player is doing: walking freely, or around a target while facing it, or a dodge, or a swing (ACT_SWING + row of SWING)
+// what the player is doing: walking freely, or around a target while facing it, or a dodge, or a swing (+ row of SWING), flinching (+ row of FLINCH), dying
+enum { ACT_MOVE, ACT_STRAFE, ACT_ROLL, ACT_BACK, ACT_SWING, ACT_FLINCH = ACT_SWING + 4, ACT_DEAD = ACT_FLINCH + 2 };
 
 struct Game {
     const Level *l;
@@ -38,6 +39,8 @@ struct Game {
     float slip;                       // just fell off something: until this runs out he slides clear of it instead of jumping
     float held, tap; int was_run;     // Circle: how long it is down; time a tap is remembered
     float stam, rest, show; int tired;         // stamina; time since it was used; for the bar
+    float health, hshow, slow, fade, shift, way0;     // health; for its bar; how much longer than usual this flinch takes; how black
+                                      // the picture is; dying: how far he stumbles on, and the way he was going
     float moved;                      // speed over the ground: less than speed while pushing against something. Drives the legs
 };
 static Game G;
@@ -208,9 +211,10 @@ static void camera(Game *g, const Input *in, float dt, int cut)
 
 // ------------------------------------------------------------------ dodge and stamina
 static int dodging(const Game *g) { return g->act == ACT_ROLL || g->act == ACT_BACK; }
-static int swinging(const Game *g) { return g->act >= ACT_SWING; }
+static int swinging(const Game *g) { return g->act >= ACT_SWING && g->act < ACT_FLINCH; }
+static int flinching(const Game *g) { return g->act >= ACT_FLINCH && g->act < ACT_DEAD; }
 static int busy(const Game *g) { return g->act >= ACT_ROLL; }
-static float act_time(const Game *g) { return g->act == ACT_ROLL ? ROLL_TIME : g->act == ACT_BACK ? BACK_TIME : SWING[g->act - ACT_SWING].time; }
+static float act_time(const Game *g) { return g->act == ACT_ROLL ? ROLL_TIME : g->act == ACT_BACK ? BACK_TIME : g->act == ACT_DEAD ? DEATH_TIME : flinching(g) ? FLINCH[g->act - ACT_FLINCH].time * g->slow : SWING[g->act - ACT_SWING].time; }
 static void use(Game *g, float n) { g->stam -= n; g->rest = 0; if (g->stam <= 0) { g->stam = 0; g->tired = 1; } }
 
 // Share of the way covered at t (0..1). Starts at a times the mean speed, swells and dies down: the same distance at any frame rate.
@@ -244,6 +248,45 @@ static void swing_step(Game *g, float to, float dt)        // to: the way to fac
     const Swing *s = &SWING[g->act - ACT_SWING]; const float t0 = g->act_t; g->act_t += dt; g->rest = 0; g->turn = 0;
     g->speed = (swing_way(s, g->glide, g->act_t) - swing_way(s, g->glide, t0)) / dt;
     if (t0 < s->hit0 * s->time) g->yaw = fm_wrap(g->yaw + fm_clamp(fm_wrap(to - g->yaw), -SWING_AIM, SWING_AIM) * fm_ease(SWING_TURN * dt));
+}
+
+// ------------------------------------------------------------------ being struck
+// Where there is room to lie: the way nearest to the one he faces with nothing in front, no wall at his feet and level ground.
+// shift: how far he stumbles forwards (back < 0) for that while he goes down.
+static float room_to_lie(const Game *g, float *shift)
+{
+    const Vec3 p = vis_pos(g), c = v3(p.x, p.y + 0.35f, p.z); float best = -9, yaw = g->yaw;
+    for (int i = 0; i < 16; i++) {
+        const float o = ((i + 1) >> 1) * (i & 1 ? 1 : -1) * (PI_F / 8), sy = fm_sin(g->yaw + o), cy = fm_cos(g->yaw + o); const Vec3 f = v3(sy, 0, cy);
+        const float a = level_raycast(g->l, c, f, 1.4f, 0.15f) - 1.0f, b = level_raycast(g->l, c, v3scale(f, -1), 1.3f, 0.15f) - 0.9f, s = b < 0 ? fm_clamp(-b, 0, fm_max(a, 0)) : a < 0 ? -fm_clamp(-a, 0, b) : 0;
+        float q = fm_min(a - s, 0) + fm_min(b + s, 0) - 0.04f * fm_abs(o) - 0.10f * fm_abs(s);
+        for (int k = 0; k < 3; k++) { const float d = k == 2 ? -0.6f : 0.55f + 0.5f * k; if (fm_abs(level_ground(g->l, p.x + sy * d, p.z + cy * d, p.y, STEP_UP) - p.y) > 0.10f + 0.25f * fm_abs(d)) q -= 0.6f; }
+        for (int k = 0; k < g->ntg; k++) if (flat_dist(g->tg[k].pos, v3(p.x + sy * 0.7f, 0, p.z + cy * 0.7f)) < 0.75f) q -= 0.6f;
+        if (q > best + 1e-3f) { best = q; yaw = g->yaw + o; *shift = s; }
+    }
+    return fm_wrap(yaw);
+}
+int game_hurt(Game *g, Vec3 way, float damage)
+{
+    if (g->act == ACT_DEAD || game_safe(g)) return 0;
+    const float to = fm_atan2(way.x, way.z), front = fm_cos(to - g->yaw);
+    g->health -= damage; g->stop = fm_max(g->stop, HURT_STOP); g->ask = 0; g->tap = 0; g->act_t = g->cut_t = 0; g->was = -1; g->turn = 0;
+    if (g->health < 0.5f) { g->health = 0; g->act = ACT_DEAD; g->lock = -1; g->glide = g->speed; g->way0 = g->yaw + g->dir; g->act_way = room_to_lie(g, &g->shift); return 1; }
+    const int k = front > 0;                             // the blow goes the way he faces: it came from behind
+    g->act = ACT_FLINCH + k; g->slow = damage >= HURT_HEAVY ? HURT_LONGER : 1; g->act_way = k ? to : fm_wrap(to + PI_F); g->speed = 0; g->dir = k ? 0 : PI_F; return 1;
+}
+static void flinch_step(Game *g, float dt)
+{
+    const Flinch *f = &FLINCH[g->act - ACT_FLINCH]; const float T = f->time * g->slow, t0 = g->act_t / T; g->act_t += dt; const float t1 = g->act_t / T, w = 1 / (f->m1 - f->m0);
+    g->speed = fm_abs(f->step) * (fm_smooth((t1 - f->m0) * w) - fm_smooth((t0 - f->m0) * w)) / dt; g->dir = f->step < 0 ? PI_F : 0;
+    g->yaw = fm_wrap(g->yaw + fm_wrap(g->act_way - g->yaw) * fm_ease(HURT_TURN * dt));
+}
+static void death_step(Game *g, float dt)                  // what speed he had dies down; he turns to where there is room
+{
+    const float t0 = g->act_t;
+    g->act_t += dt; const float v = g->glide * fm_max(1 - g->act_t * 4, 0), w = g->shift * (fm_smooth((g->act_t - 0.1f) * 2) - fm_smooth((t0 - 0.1f) * 2)) / dt;
+    g->yaw = fm_wrap(g->yaw + fm_wrap(g->act_way - g->yaw) * fm_ease(6 * dt));
+    const float vx = v * fm_sin(g->way0) + w * fm_sin(g->act_way), vz = v * fm_cos(g->way0) + w * fm_cos(g->act_way); g->speed = fm_sqrt(vx * vx + vz * vz); g->dir = g->speed > 1e-4f ? fm_wrap(fm_atan2(vx, vz) - g->yaw) : 0;
 }
 
 static float nearest(Vec3 a, Vec3 b, Vec3 foot, float y0, float y1, Vec3 *on)       // of the line a-b to an upright one above foot; on: where on a-b
@@ -292,7 +335,8 @@ static void move(Game *g, const Input *in, float dt)
     if (mag > 1) mag = 1;
     const int combo = swinging(g) && g->act < ACT_SWING + 2;       // quick swings 1 and 2 may be followed up
     if (combo && g->ask == 1 && !g->tired) { const Swing *s = &SWING[g->act - ACT_SWING]; const float late = g->act_t - s->next * s->time; if (late >= -1e-4f) swing_start(g, g->act - ACT_SWING + 1, late < dt ? fm_max(late, 0) : 0); }
-    if (busy(g) && g->act_t >= act_time(g) - 1e-4f) { if (g->act == ACT_ROLL) { g->dir = 0; g->yaw = fm_wrap(g->act_way); } g->act = ACT_MOVE; }
+    if (busy(g) && g->act != ACT_DEAD && g->act_t >= act_time(g) - 1e-4f) { if (flinching(g)) g->dir = g->speed = 0;
+        if (g->act == ACT_ROLL) { g->dir = 0; g->yaw = fm_wrap(g->act_way); } g->act = ACT_MOVE; }
     const int runs = in->run && mag > 0.3f && !g->tired && (g->lock < 0 || g->held > TAP_TIME);         // locked on, a tap must not turn the player away first
     const float at = g->lock >= 0 ? fm_atan2(g->tg[g->lock].pos.x - g->pos.x, g->tg[g->lock].pos.z - g->pos.z) : 0;
     if (g->lock >= 0) view += fm_clamp(fm_wrap(at - view), -0.8f, 0.8f);         // around the target, not around where the camera points just now
@@ -301,7 +345,7 @@ static void move(Game *g, const Input *in, float dt)
     if (!busy(g) && g->tap > 0 && !g->tired && g->vy == 0) dodge_start(g, mag, heading);
     if (!busy(g) && g->ask && !g->tired && g->vy == 0) swing_start(g, g->ask == 2 ? 3 : 0, 0);
     g->tap -= dt; if (!(combo && g->ask == 1) && (g->ask_t -= dt) <= 0) g->ask = 0;      // during a quick swing the next press is kept until its turn
-    if (dodging(g)) dodge_step(g, dt); else if (swinging(g)) swing_step(g, g->lock >= 0 ? at : mag > 0.3f ? heading : g->yaw, dt); else g->act = g->lock >= 0 && !runs ? ACT_STRAFE : ACT_MOVE;
+    if (dodging(g)) dodge_step(g, dt); else if (flinching(g)) flinch_step(g, dt); else if (g->act == ACT_DEAD) death_step(g, dt); else if (swinging(g)) swing_step(g, g->lock >= 0 ? at : mag > 0.3f ? heading : g->yaw, dt); else g->act = g->lock >= 0 && !runs ? ACT_STRAFE : ACT_MOVE;
     if (g->act == ACT_STRAFE) {                          // face the target; the way of moving is free of the way of facing
         float tx = 0, tz = 0;
         if (mag > 0.06f) {
@@ -379,14 +423,14 @@ static void move(Game *g, const Input *in, float dt)
     g->step_off = fm_clamp(g->step_off, -0.45f, 0.45f); g->step_off -= g->step_off * fm_ease(11 * dt);
 }
 
-static ChrMove chr_move(const Game *g) { return (ChrMove){ vis_pos(g), g->yaw, g->moved, g->turn, swinging(g) ? 0 : g->dir == 0 ? g->accel : g->accel * fm_cos(g->dir), g->dir,
-    g->act == ACT_ROLL ? CLIP_ROLL : g->act == ACT_BACK ? CLIP_STEP_BACK : swinging(g) ? CLIP_QUICK1 + g->act - ACT_SWING : 0, busy(g) ? fm_min(g->act_t / act_time(g), 1) : 0 }; }
+static ChrMove chr_move(const Game *g) { return (ChrMove){ vis_pos(g), g->yaw, g->moved, g->turn, g->act >= ACT_SWING ? 0 : g->dir == 0 ? g->accel : g->accel * fm_cos(g->dir), g->dir,
+    g->act == ACT_ROLL ? CLIP_ROLL : g->act == ACT_BACK ? CLIP_STEP_BACK : g->act == ACT_DEAD ? CLIP_DEATH : flinching(g) ? CLIP_FLINCH_F + g->act - ACT_FLINCH : swinging(g) ? CLIP_QUICK1 + g->act - ACT_SWING : 0, busy(g) ? fm_min(g->act_t / act_time(g), 1) : 0 }; }
 
 void game_place(Game *g, Vec3 pos, float yaw)
 {
     const Level *l = g->l;
     Target tg[MAX_TARGETS]; const int n = g->ntg; memcpy(tg, g->tg, sizeof(tg));
-    memset(g, 0, sizeof(*g)); g->l = l; memcpy(g->tg, tg, sizeof(tg)); g->ntg = n; g->lock = g->was = -1; g->stam = STAM_MAX;
+    memset(g, 0, sizeof(*g)); g->l = l; memcpy(g->tg, tg, sizeof(tg)); g->ntg = n; g->lock = g->was = -1; g->stam = STAM_MAX; g->health = HEALTH_MAX;
     g->pos = pos; g->pos.y = level_ground(l, pos.x, pos.z, pos.y + 0.1f, STEP_UP); g->yaw = g->cyaw = yaw; g->cpitch = -0.20f;
     g->pivot = g->pos; g->idle_look = 10;
     g->dist = g->want = level_zone(l, v3(pos.x, g->pos.y + 1, pos.z)) == ZONE_IN ? CAM_IN : CAM_OUT;
@@ -400,11 +444,16 @@ void game_update(Game *g, const Input *in, float dt)
 {
     if (dt <= 0) return;
     if (dt > 1 / 12.0f) dt = 1 / 12.0f;
-    lock_on(g, in, dt);
+    if (g->act == ACT_DEAD) {                            // the picture goes black; then he stands on the jetty again
+        g->fade = fm_clamp((g->act_t - FADE_AFTER) / FADE_OUT, 0, 1);
+        if (g->act_t > FADE_AFTER + FADE_OUT + FADE_BLACK) { float yaw; const Vec3 p = level_spawn(g->l, &yaw); game_place(g, p, yaw); g->fade = 1; g->was_run = in->run; g->held = 1; return; }       // letting go of a button held since then is no tap
+    } else g->fade = fm_max(g->fade - dt / FADE_IN, 0);
+    if (g->act != ACT_DEAD) lock_on(g, in, dt);
     if (in->run) g->held = g->was_run ? g->held + dt : dt;
     else { if (g->was_run && g->held <= TAP_TIME + 1e-4f) { g->tap = QUEUE_TIME; g->ask = 0; } g->held = 0; }
     g->was_run = in->run; g->nhit = 0;
-    if (in->quick || in->heavy) { g->ask = in->heavy ? 2 : 1; g->ask_t = QUEUE_TIME; g->tap = 0; }          // the last button pressed counts
+    if (g->act == ACT_DEAD) g->tap = g->ask = 0;
+    else if (in->quick || in->heavy) { g->ask = in->heavy ? 2 : 1; g->ask_t = QUEUE_TIME; g->tap = 0; }          // the last button pressed counts
     dummy_update(dt);
     const float still = fm_min(g->stop, dt), all = dt; g->stop -= still; dt -= still;       // a blow stops the swing for a moment; the camera goes on
     if (dt > 1e-4f) {
@@ -414,10 +463,13 @@ void game_update(Game *g, const Input *in, float dt)
     }
     camera(g, in, all, 0); dt = all;
     const int used = g->stam < STAM_MAX; g->show = fm_clamp(g->show + (used ? 7 : -1.6f) * dt, 0, 1.4f);
+    g->hshow = fm_clamp(g->hshow + (used || g->lock >= 0 || g->health < HEALTH_MAX ? 7 : -1.6f) * dt, 0, 1.4f);       // shows with the other bar, and as long as any is missing
 }
 
 int game_safe(const Game *g) { return g->act == ACT_ROLL && g->act_t <= ROLL_SAFE; }
 float game_stamina(const Game *g, float *show, int *tired) { *show = fm_min(g->show, 1); *tired = g->tired; return g->stam / STAM_MAX; }
+float game_health(const Game *g, float *show) { *show = fm_min(g->hshow, 1); return g->health / HEALTH_MAX; }
+float game_fade(const Game *g) { return fm_smooth(g->fade); }
 void game_rest(Game *g) { g->stam = STAM_MAX; g->tired = 0; }
 int game_hits(Game *g, const Hit **out) { *out = g->hit; return g->nhit; }
 int game_target(const Game *g, Vec3 *at) { if (g->lock < 0) return 0; *at = aim(g, g->lock); return 1; }

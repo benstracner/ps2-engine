@@ -263,11 +263,68 @@ static void swings(void)
     check("no swing ends in a wall", in_ == 0 && n > 900, "%.0f frames inside, %.0f swings", in_, n); check("  nor off the jetty into the water", wet == 0, "%.0f", wet, 0);
     check("knees do not jerk in a swing, 60 fps", knee[1] < 0.15f, "worst %.1f cm in one frame", knee[1] * 100, 0); check("  30 fps", knee[0] < 0.21f, "worst %.1f cm", knee[0] * 100, 0); check("a planted foot stays where it is", slip < 0.05f, "worst %.1f cm in one frame", slip * 100, 0); check("the point stays above the ground", tip > -0.05f, "lowest %.2f m", tip, 0); printf("info  toes at the lowest %.1f cm\n", sole * 100);
 }
+
+// ------------------------------------------------------------------ being struck, and dying
+static float hp(Game *g) { float s; return 100 * game_health(g, &s); }
+static float facing(Game *g) { float y; game_player(g, &y, 0); return y; }
+static Vec3 heading(float a) { return v3(sinf(a), 0, cosf(a)); }
+static int anywhere(int i, Vec3 *c)                          // a free place: room, porch, jetty, meadow in turn; 0 = not this time
+{
+    static const float R[4][5] = { { 0.9f, -110.0f, 7.1f, -106.7f, 2.4f }, { 0.6f, -104.6f, 6.0f, -103.8f, 2.4f }, { -12.6f, -97.0f, -11.4f, -66.0f, 0.8f }, { -20, -118, 14, -96, -1 } }; const float *q = R[i % 4];
+    Vec3 p = v3(q[0] + rnd() * (q[2] - q[0]), 0, q[1] + rnd() * (q[3] - q[1])); p.y = q[4] < 0 ? level_height(&L, p.x, p.z) + 0.1f : q[4]; *c = p; c->y = level_ground(&L, p.x, p.z, p.y, 0.42f); const Vec3 c0 = *c; level_collide(&L, c, 0.3f, 1.8f);
+    return gap(*c, c0) < 1e-3f && !inside(v3(c->x, c->y + 1, c->z), 0.3f) && c->y >= L.h->min_ground;
+}
+static void hurts(void)
+{
+    static const int FPS[5] = { 20, 30, 60, 144, 240 }; const Vec3 open = v3(4, 1, -98); Game *g = start(); int ok, t_; float lo = 9, hi = 0, t0 = 9, t1 = 0, h0 = 9, h1 = 0, off = 0;
+    for (int f = 0; f < 5; f++) for (int k = 0; k < 4; k++) {   // from the front and behind, light and heavy
+        const int fps = FPS[f]; game_place(g, open, 1.4f); steps(g, NONE, 0.5f, fps); const Vec3 p = game_player(g, 0, 0), way = heading(1.4f + (k & 1 ? 0.5f : 0.5f + 3.1416f)); game_hurt(g, way, k < 2 ? 25 : 45);
+        float t = 0; do { game_update(g, &NONE, 1.0f / fps); t += 1.0f / fps; } while ((act_of(g) || t < HURT_STOP + 0.05f) && t < 3); const Vec3 d = v3sub(game_player(g, 0, 0), p); const float m = d.x * way.x + d.z * way.z, side = fabsf(d.x * way.z - d.z * way.x);
+        lo = fminf(lo, m); hi = fmaxf(hi, m); off = fmaxf(off, side); if (k < 2) { t0 = fminf(t0, t); t1 = fmaxf(t1, t); } else { h0 = fminf(h0, t); h1 = fmaxf(h1, t); }
+    }
+    check("a blow pushes as far at any frame rate", hi - lo < 0.06f && lo > 0.3f, "%.2f .. %.2f m", lo, hi); check("  the way it goes", off < 0.12f, "%.2f m aside", off, 0);
+    check("  light ones hold him this long", t0 > FLINCH[0].time - 0.01f && t1 < FLINCH[0].time + HURT_STOP + 0.06f, "%.2f .. %.2f s", t0, t1); check("  heavy ones longer", h0 > t1 && h1 < FLINCH[0].time * HURT_LONGER + HURT_STOP + 0.06f, "%.2f .. %.2f s", h0, h1);
+
+    game_place(g, open, 1.4f); steps(g, NONE, 0.5f, 60); float show; game_health(g, &show); ok = show < 0.01f; game_hurt(g, v3(1, 0, 0), 25); ok &= fabsf(hp(g) - 75) < 0.01f; steps(g, NONE, 3, 60); game_health(g, &show); ok &= show > 0.99f && fabsf(hp(g) - 75) < 0.01f; check("health goes down and stays down", ok, "%.0f left", hp(g), 0);
+    game_update(g, &QUICK, 1 / 60.0f); steps(g, NONE, 0.2f, 60); ok = act_of(g) == CLIP_QUICK1; game_hurt(g, v3(1, 0, 0), 25); steps(g, NONE, 0.1f, 60); ok &= act_of(g) >= CLIP_FLINCH_F; steps(g, NONE, 1, 60); ok &= !act_of(g); check("a blow breaks off his swing", ok, "", 0, 0);
+    int safe = 0, open_ = 0, wrong = 0; for (int i = 0; i < 40; i++) {       // all through a roll
+        const Input fwd = { 0, 1 }; game_place(g, open, 1.4f); press_for(g, fwd, 0.1f, 60); steps(g, fwd, i / 60.0f, 60); const int roll = act_of(g) == CLIP_ROLL, s = game_safe(g), hit = game_hurt(g, v3(1, 0, 0), 25); safe += s; open_ += roll && !s; wrong += hit == s || (hp(g) < 99) == s;
+    }
+    check("the first half of a roll is safe, the rest not", !wrong && safe > 15 && open_ > 12, "%.0f frames safe, %.0f not", safe, open_);
+
+    float yaw; const Vec3 home = level_spawn(&L, &yaw); float worst = 0, tb = 9, te = 0; ok = 1; for (int f = 0; f < 5; f++) {       // the last blow
+        const int fps = FPS[f]; game_place(g, open, 1.4f); for (int i = 0; i < 4; i++) { ok &= game_hurt(g, v3(-1, 0, 0.2f), 25); ok &= hp(g) == 75 - 25 * i; steps(g, NONE, i < 3 ? 0.8f : HURT_STOP + 0.06f, fps); }
+        ok &= act_of(g) == CLIP_DEATH && !game_hurt(g, v3(1, 0, 0), 25); const Input all = { 1, 1, 0, 0, 1, 1, 1, 0 }; float t = 0, dark = 0; Vec3 p = game_player(g, 0, 0); const Vec3 p0 = p; Vec3 t3;
+        for (;;) { dark = game_fade(g); game_update(g, &all, 1.0f / fps); t += 1.0f / fps; const Vec3 q = game_player(g, 0, 0); if (gap(p, q) > 1 || t > 9) break; p = q; ok &= act_of(g) == CLIP_DEATH && !game_target(g, &t3); }
+        ok &= gap(p, p0) < 0.5f && dark > 0.999f && game_fade(g) > 0.9f && gap(game_player(g, 0, 0), home) < 0.4f && hp(g) == 100 && stam(g, &t_) > 90; worst = fmaxf(worst, 1 - dark); tb = fminf(tb, t); te = fmaxf(te, t);
+        steps(g, NONE, FADE_IN + 0.1f, fps); ok &= game_fade(g) == 0 && !act_of(g); steps(g, (Input){ 0, 1 }, 1, fps); ok &= gap(game_player(g, 0, 0), home) > 0.8f;
+    }
+    check("the fourth blow kills, nothing helps then", ok, "", 0, 0); check("  and he stands on the jetty again", te - tb < 0.15f, "after %.2f .. %.2f s, in the dark", tb, te);
+
+    // anywhere, out of every pace: pushed into no wall, off no edge, no jerks; and there is room to fall
+    int n = 0, in_ = 0, wet = 0, dead = 0, wall = 0; float knee[2] = { 0 }, slip = 0, deep = 0, high = 0; srand(21);
+    for (int i = 0; i < 1600; i++) {
+        Vec3 c; if (!anywhere(i, &c)) continue;
+        const int f = i >> 2 & 1, fps = f ? 60 : 30, pace = i >> 3 & 3, kill = i >> 5 & 1; game_place(g, c, rnd() * 6.283f); const float a = rnd() * 6.283f; Input go = { sinf(a), cosf(a) }; go.run = pace == 2; if (pace == 1 || pace == 2) steps(g, go, 0.5f, fps); if (pace == 3) { game_update(g, &QUICK, 1.0f / fps); steps(g, NONE, 0.3f, fps); }
+        go.run = 0; steps(g, NONE, 0.04f, fps); Chr *C = &((struct GameView *)g)->chr; n++; dead += kill; game_hurt(g, heading(rnd() * 6.283f), kill ? 100 : i >> 6 & 1 ? 45 : 25); Vec3 k0[2] = { { 0 } }, l0[2] = { { 0 } }; int pl[2] = { 0, 0 }, air = 0, first = 1; float yaw0 = 0;
+        for (int j = 0; j < (kill ? 1.8f : 1.2f) * fps; j++) {
+            game_update(g, &NONE, 1.0f / fps); const Vec3 e = game_player(g, 0, 0), pp = seen_pos(g); if (inside(v3(e.x, e.y + 1, e.z), 0)) in_++; if (i % 4 == 2 && c.y > 0.74f && e.y < 0.6f && e.z > -91) wet++;
+            const float y = facing(g); if (((struct GameView *)g)->vy != 0) air = fps / 4; else if (air) air--;
+            if (!kill) for (int s = 0; s < 2; s++) { const int b = s ? B_SHINR : B_SHINL; Vec3 w = v3sub(C->wp[b], pp); w = v3(w.x * cosf(y) - w.z * sinf(y), w.y, w.x * sinf(y) + w.z * cosf(y)); const Vec3 kd = v3sub(w, k0[s]); if (!first && !air && fabsf(y - yaw0) < 0.3f) knee[f] = fmaxf(knee[f], sqrtf(v3dot(kd, kd))); k0[s] = w;
+                const Foot *F = &C->foot[s]; const Vec3 ball = C->wp[s ? B_TOER : B_TOEL]; if (C->ik > 0.99f && F->planted == 2 && pl[s] == 2 && act_of(g)) slip = fmaxf(slip, gap(ball, l0[s])); pl[s] = F->planted; l0[s] = ball; }
+            yaw0 = y; first = 0;
+        }
+        if (kill) { static const u8 P[6] = { B_HEAD, B_SPINE2, B_PELVIS, B_SHINL, B_FOOTL, B_FOOTR }; const Vec3 e = game_player(g, 0, 0); int bad = 0; float mid = 0; for (int k = 0; k < 6; k++) { const Vec3 w = C->wp[P[k]]; const float gr = level_ground(&L, w.x, w.z, e.y, 0.42f); mid = k < 3 ? fmaxf(mid, w.y - gr) : mid; deep = fminf(deep, w.y - gr); bad |= inside(v3(w.x, fmaxf(w.y, gr + 0.15f), w.z), 0) != 0; } high = fmaxf(high, mid); wall += bad; if (getenv("CASES") && (bad || mid > 0.4f)) printf("case %d at %.2f %.2f %.2f yaw %.2f solid %d mid %.2f head %.2f %.2f %.2f hips %.2f %.2f %.2f feet %.2f %.2f\n", i, e.x, e.y, e.z, facing(g), bad, mid, C->wp[B_HEAD].x, C->wp[B_HEAD].y, C->wp[B_HEAD].z, C->wp[B_PELVIS].x, C->wp[B_PELVIS].y, C->wp[B_PELVIS].z, C->wp[B_FOOTL].x, C->wp[B_FOOTL].z); }
+    }
+    check("no blow pushes him into a wall", in_ == 0 && n > 900, "%.0f frames inside, %.0f blows", in_, n); check("  nor off the jetty into the water", wet == 0, "%.0f", wet, 0); check("knees do not jerk, 60 fps", knee[1] < 0.15f, "worst %.1f cm in one frame", knee[1] * 100, 0); check("  30 fps", knee[0] < 0.21f, "worst %.1f cm", knee[0] * 100, 0);
+    check("a planted foot stays where it is", slip < 0.05f, "worst %.1f cm in one frame", slip * 100, 0); check("there is room to fall", wall < dead * 0.03f, "%.0f of %.0f touch a wall or post with a boot or the head", wall, dead); printf("info  lying: %.0f cm at the lowest, chest or hips up to %.0f cm up\n", deep * 100, high * 100);
+}
 int main(int c, char **v)
 {
     FILE *f = c > 1 ? fopen(v[1], "rb") : 0; if (!f) { puts("no level.bin"); return 2; }
     fseek(f, 0, SEEK_END); long n = ftell(f); rewind(f); void *b; if (posix_memalign(&b, 128, n + 128) || fread(b, 1, n, f) != (size_t)n || !level_init(&L, b)) { puts("cannot use level.bin"); return 2; }
     fclose(f);
+    if (c > 2 && !strcmp(v[2], "hurts")) { hurts(); printf(fails ? "%d CHECKS FAILED\n" : "ALL CHECKS PASSED\n", fails); return fails != 0; }
     if (c > 2 && !strcmp(v[2], "swings")) { swings(); printf(fails ? "%d CHECKS FAILED\n" : "ALL CHECKS PASSED\n", fails); return fails != 0; }
     if (c > 2) { verbose = c > 3 ? atoi(v[3]) : 1; Walk w = walk(start(), &L, atoi(v[2]), 300, inside, pick, trunk); printf("%d jumps, worst %.2f, hidden %.1f%%, off %d, behind %d of %d\n", w.pops, w.jump, w.hid * 100, w.off, w.occl, w.frames); return 0; }
     static const int SEEDS[8] = { 5, 1, 2, 3, 77, 1234, 4242, 9001 }; walks(start, &L, SEEDS, 8, inside, pick, trunk, "in a trunk");

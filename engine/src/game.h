@@ -32,6 +32,9 @@ void  game_place(Game *g, Vec3 pos, float yaw);                    // teleport: 
 int   game_safe(const Game *g);                                    // in the part of a roll where nothing can hit
 float game_stamina(const Game *g, float *show, int *tired);        // 0..1; show: how visible the bar is
 void  game_rest(Game *g);                                          // stamina full again
+int   game_hurt(Game *g, Vec3 way, float damage);                  // a blow lands on the player, going this way; 0 = it did not (rolling, or dead already)
+float game_health(const Game *g, float *show);                     // 0..1; show: how visible the bar is
+float game_fade(const Game *g);                                    // 0..1 how black the picture is: he died and starts again
 typedef struct { Vec3 at, way; float damage; } Hit;                // where a blade struck, the way it went
 int   game_hits(Game *g, const Hit **out);                         // the blows of the last update
 int   game_target(const Game *g, Vec3 *at);                        // locked on? then the point to mark

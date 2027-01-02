@@ -236,11 +236,21 @@ static void number(Renderer *r, float x, float y, float s, u32 value, int digits
     }
 }
 
+static void bar_state(Renderer *r) { State st; memset(&st, 0, sizeof(st)); st.tex = -1; st.prog = VU_ENTRY_STD; st.amode = AM_VERTEX; rdr_state(r, &st); }
+void hud_health(Renderer *r, float v, float show)          // above the other bar, a little taller
+{
+    if (show < 0.02f) return;
+    bar_state(r); const float x0 = 27, w = 170, y0 = 26, y1 = 35; const u32 a = (u32)(show * 116) << 24, b = (u32)(show * 70) << 24;
+    rect(r, x0 - 2, y0 - 2, x0 + w + 2, y1 + 2, 0x00080A0Cu | b);
+    if (v > 0.002f) { const u32 hi = 0x003034B0u | a, lo = 0x00181860u | a, c[4] = { hi, hi, lo, lo }; rdr_screen_quad(r, x0, y0, x0 + w * v, y1, c, 0); }
+}
+void hud_fade(Renderer *r, float v) { if (v > 0.004f) { bar_state(r); rect(r, 0, 0, SCREEN_W, SCREEN_H, (u32)(v * 128) << 24); } }
+
 void hud_stamina(Renderer *r, float v, float show, int tired)
 {
     if (show < 0.02f) return;
-    State st; memset(&st, 0, sizeof(st)); st.tex = -1; st.prog = VU_ENTRY_STD; st.amode = AM_VERTEX; rdr_state(r, &st);
-    const float x0 = 27, w = 170, y0 = 28, y1 = 35; const u32 a = (u32)(show * 116) << 24, b = (u32)(show * 70) << 24;
+    bar_state(r);
+    const float x0 = 27, w = 170, y0 = 41, y1 = 48; const u32 a = (u32)(show * 116) << 24, b = (u32)(show * 70) << 24;
     rect(r, x0 - 2, y0 - 2, x0 + w + 2, y1 + 2, 0x00080A0Cu | b);
     if (v > 0.002f) { const u32 hi = (tired ? 0x003848B0u : 0x0070B878u) | a, lo = (tired ? 0x00202C78u : 0x00407848u) | a, c[4] = { hi, hi, lo, lo }; rdr_screen_quad(r, x0, y0, x0 + w * v, y1, c, 0); }
     for (int i = 1; i < 10; i++) rect(r, x0 + w * 0.1f * i, y1 - 4, x0 + w * 0.1f * i + 1, y1, 0x00080A0Cu | (u32)(show * 44) << 24);       // one mark every 10 points

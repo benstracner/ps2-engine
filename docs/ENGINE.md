@@ -94,12 +94,15 @@ Everything goes through one VIF1 DMA chain built by the EE each frame.
 - **Hits** (`swing_cut` in `game.c`). Between two frames the blade is moved along an arc in small steps, only within the cutting part of the swing, and tested
   against an upright cylinder per target. So a swing lands the same at any frame rate. A wall between chest and blow stops it. A blow freezes the
   player for a moment (`stop`), throws sparks (`fx.c`) and rocks the dummy (a damped spring on its vertices, `dummy.c`).
+- **Being struck** (`game_hurt(game, way, damage)` in `game.c`, the one way in for an enemy). Returns 0 in the safe part of a roll and when dead. Anything else he
+  does is broken off for a flinch: `FLINCH` in `tune.h`, clips made like the swings, one for blows from the front and one from behind. Without health left he
+  falls the way there is room (`room_to_lie`), the picture goes black (`game_fade`), and `game_place` starts again at the level's spawn.
 
 ## Test arguments of the ELF (`tools/pcsx2/ps2test.sh elf outdir seconds args...`)
 - `view x y z yaw pitch [name]`: fixed camera, prints PERF, saves `host:<name>.tga`, prints `TEST DONE`
 - `tour`: runs the level's list of standard views, one PERF line each, plus the worst one. `tour shots` saves
-  screenshots too. The `fig_*` views at the end put the character close to the camera (room, jetty, over the water, locked on, rolling, dropping off the jetty, a quick swing striking, the heavy one raised)
-- `walk`: scripted controller input through `game_update` (out of the door, to the jetty and back, then ten seconds of fighting a dummy), PERF for the worst frame.
+  screenshots too. The `fig_*` views at the end put the character close to the camera (room, jetty, over the water, locked on, rolling, dropping off the jetty, a quick swing striking, the heavy one raised, flinching, dead, the picture going dark)
+- `walk`: scripted controller input through `game_update` (out of the door, to the jetty and back, then ten seconds of fighting a dummy, a blow, a deadly one and the new start), PERF for the worst frame.
   `walk n` saves a screenshot every n frames
 - PERF line: `PERF <name> frame_us= ee_us= wait_us= tris_vu= tris_ee= tex_up= fps=` plus `gpu_us=` (VIF1 start to the GS FINISH signal: VU1, DMA and uploads;
   PCSX2 does not time pixel fill, use the fill counts of `engine/build/host`), `scan=` batches tested on VU0, `chain_qw=`.

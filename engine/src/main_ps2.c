@@ -255,6 +255,8 @@ int main(int argc, char **argv)
     for (;;) {
         Input in; u16 pressed; read_input(&in, &pressed);
         if (pressed & PAD_SELECT) app.hud ^= 1;
+        if (pressed & PAD_TRIANGLE) app_test_blow(&app, 25);                 // until the enemy is there: his quick slash ...
+        if (pressed & PAD_SQUARE) app_test_blow(&app, 45);                   // ... and his heavy blow
         const u32 now = cycles(); float dt = (now - prev) / (EE_MHZ * 1e6f); prev = now;
         frame(&in, dt > 0.1f ? 0.1f : dt < 1 / 120.0f ? 1 / 120.0f : dt);
     }

@@ -59,3 +59,26 @@ static const Swing SWING[4] = {
 #define SWING_AIM      2.2f          // ... and no further round than this
 #define SWING_GLIDE    0.25f         // a run dies down over this long into a swing
 #define BLADE_R        0.05f         // the blade counts as this thick
+
+// ---- health: what a blow does to the player
+#define HEALTH_MAX     100.0f
+#define HURT_HEAVY     40.0f         // a blow of this much damage or more staggers him for longer ...
+#define HURT_LONGER    1.45f         // ... by this factor
+#define HURT_STOP      0.05f         // everything he does stands still for this long when he is struck
+#define HURT_TURN      16.0f         // how quickly he is turned towards the blow, or away from it when it comes from behind (1/s)
+// Flinching, struck from the front and from behind. step: how far it pushes him (behind him < 0), between m0 and m1, shares of the time.
+// The clips are made to this table: after changing step, m0 or m1 run `engine/tools/chr/build_chr.py clips`.
+typedef struct { float time, step, m0, m1; } Flinch;
+#ifdef TUNE_SWINGS
+static const Flinch FLINCH[2] = {
+    { 0.50f, -0.42f, 0.00f, 0.70f },
+    { 0.50f,  0.42f, 0.00f, 0.70f },
+};
+#endif
+
+// ---- death, then a new start at the jetty
+#define DEATH_TIME     1.70f         // he goes down
+#define FADE_AFTER     1.90f         // the picture begins to darken this long after the last blow ...
+#define FADE_OUT       0.90f         // ... takes this long to go black ...
+#define FADE_BLACK     0.50f         // ... stays black ...
+#define FADE_IN        0.90f         // ... and comes back
