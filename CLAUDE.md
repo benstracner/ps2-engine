@@ -20,7 +20,7 @@ Owner's setup: MacBook Air M1 with PCSX2. No real PS2 yet (may get one), so stay
   again in 2.5 s after a 0.5 s pause; at zero no running or rolling until 20 are back; a roll is 3 m in 0.65 s, safe for its first half.
   The owner has played and liked all three. The bar shows no "just spent" segment (the owner had it removed).
 - **Combat plan, part 2** (approved 2026-12-29), in this order: (1) sword and swings, (2) hits on the dummies (rock, sparks, short freeze),
-  **stop for the owner to play** (1 and 2 built 2026-12-29; the owner likes them. On 2027-01-01 the owner asked for a shorter longsword after a photo: black leather and wire grip, wheel pommel, long flared guard, three grooves; carried upright, not sagging), (3) health, flinching, death, fade and restart on the jetty, (4) room for a second character in the
+  **stop for the owner to play** (1 and 2 built 2026-12-29; the owner likes them. On 2027-01-01 the owner asked for a shorter longsword after a photo: black leather and wire grip, wheel pommel, long flared guard, three grooves; carried pointing ahead, about 90 degrees to the body with a slight rise: not sagging, not upright), (3) health, flinching, death, fade and restart on the jetty, (4) room for a second character in the
   character code, cheaper at a distance, (5) one enemy swordsman, **stop again**. R1 quick swing (chains to three), R2 heavy overhead; L1 and L2
   stay free for block and parry. A swing cannot be cancelled; a roll pressed near its end follows. Start values: quick 20 stamina, 25 damage,
   0.8 s; heavy 35, 60, 1.3 s; enemy slash 25, 0.9 s; enemy overhead 45, 1.6 s; 100 health each. Enemy: near the dummies, sees 10 m, circles, two

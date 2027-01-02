@@ -125,9 +125,9 @@ def gait(v, info):
             sw = np.cos(W * (q - 0.03)); el = np.cos(W * (q - 0.10)); wr = np.cos(W * (q - 0.16))                # +1 = arm at the back; each joint follows late
             a = arm((v['arm_m'] + v['arm_a'] * sw) * D, (v['arm_d'] + 1.5 * sw) * D, (v['elb'] - v['elb_a'] * el) * D, v['inward'] * (1 - 0.5 * el) * D, -6 * D, (4 - 7 * wr) * D, v['curl'] * D,
                     ((1.5 + 0.05 * v['arm_a']) * D * np.cos(2 * W * (q - 0.1)) * 0.5, 0.16 * v['arm_a'] * sw * D))
-            if sd == 'R':                                    # the sword arm is bent, the blade up, and swings less
-                r = v['speed'] / 5; a = carry(chest, arm((v['arm_m'] + 4 * r + v['arm_a'] * 0.55 * sw) * D, (v['arm_d'] + 5 + 3 * r + 1.5 * sw) * D, (70 + 8 * r - 0.4 * v['elb_a'] * el) * D, 20 * D, -6 * D, 0, 0,
-                    ((1.5 + 0.05 * v['arm_a']) * D * np.cos(2 * W * (q - 0.1)) * 0.5, 0.10 * v['arm_a'] * sw * D)), (-0.12 - 0.10 * r, 0.86 - 0.05 * sw, 0.50 + 0.08 * sw))      # upright, rocking a little with the step
+            if sd == 'R':                                    # the sword arm is bent, the blade level, and swings less
+                r = v['speed'] / 5; a = carry(chest, arm((v['arm_m'] + 4 * r + v['arm_a'] * 0.55 * sw) * D, (v['arm_d'] + 5 + 3 * r + 1.5 * sw) * D, (45 + 12 * r - 0.4 * v['elb_a'] * el) * D, 16 * D, -6 * D, 0, 0,
+                    ((1.5 + 0.05 * v['arm_a']) * D * np.cos(2 * W * (q - 0.1)) * 0.5, 0.10 * v['arm_a'] * sw * D)), (-0.08 - 0.10 * r, 0.21 + 0.05 * r - 0.05 * sw, 0.97))      # level, rocking a little with the step
             for k, R in a.items(): loc[k[:-1] + sd] = R if sd == 'L' else mirror(R)
         Rw, P = fk([loc[n] for n in NAMES], pel); worst = 0; con = []
         for sd, s, q in (('L', 1, p), ('R', -1, p + 0.5)):
@@ -186,7 +186,7 @@ def strafe(name, info):
         for sd, q in (('L', p), ('R', p + 0.5)):
             sw = np.cos(W * (q - 0.03)) * (1 - 0.5 * side); el = np.cos(W * (q - 0.10)); wr = np.cos(W * (q - 0.16))
             a = arm((2 + 9 * sw) * D, (12 + 1.5 * sw) * D, (34 - 5 * el) * D, 12 * D, -6 * D, (4 - 4 * wr) * D, 30 * D, (1.5 * D * np.cos(2 * W * (q - 0.1)), 1.2 * sw * D))
-            if sd == 'R': a = carry(chest, arm((4 + 5 * sw) * D, (15 + 1.0 * sw) * D, (66 - 3 * el) * D, 17 * D, -6 * D, 0, 0, (1.5 * D * np.cos(2 * W * (q - 0.1)), 1.0 * sw * D)), (0.05, 0.66 + 0.03 * sw, 0.75))      # ready: up, leaning towards the target
+            if sd == 'R': a = carry(chest, arm((4 + 5 * sw) * D, (15 + 1.0 * sw) * D, (50 - 3 * el) * D, 14 * D, -6 * D, 0, 0, (1.5 * D * np.cos(2 * W * (q - 0.1)), 1.0 * sw * D)), (0.05, 0.27 + 0.03 * sw, 0.96))      # ready: the point towards the target's chest
             for k, R in a.items(): loc[k[:-1] + sd] = R if sd == 'L' else mirror(R)
         Rw, P = fk([loc[m] for m in NAMES], pel); worst = 0; con = []
         for sd, s, q in (('L', 1, p), ('R', -1, p + 0.5)):
@@ -199,7 +199,7 @@ def strafe(name, info):
     info.append('%-7s %.2f m/s, stride %.2f m, %.2f s, pelvis %+.3f m, ankles never closer than %.2f m' % (name, speed, S, S / speed, base, gap))
     return dict(name=name, speed=speed, stride=S, time=S / speed, frames=fr)
 
-IDLE_POINT = (-0.06, 0.83, 0.55)                                # where the blade points when he stands: up and a little ahead
+IDLE_POINT = (-0.05, 0.21, 0.98)                                # where the blade points when he stands: ahead, level but for a slight rise (12 degrees)
 def idle(info):
     n, T = 40, 6.4; W = 2 * np.pi; fr = []
     def pose(t, base):
@@ -210,7 +210,7 @@ def idle(info):
         nk = ry(0.8 * look * D) @ rx(5.5 * D) @ rz(-0.3 * sh * D); head = ry(2.6 * look * D) @ rx((3.0 + 0.5 * br) * D) @ rz(0.4 * sh * D); loc['neck'] = chest.T @ nk; loc['head'] = nk.T @ head
         for sd, s in (('L', 1), ('R', -1)):
             a = arm((1.0 + 1.0 * s + 0.5 * sh) * D, (8.5 + 0.6 * br + 0.5 * s * sh) * D, (17 + 3 * s - 0.8 * br) * D, 9 * D, -8 * D, 5 * D, (24 + 3 * s) * D, ((0.8 + 1.3 * br) * D, 0))
-            if sd == 'R': a = carry(chest, arm((4 + 0.5 * sh) * D, (14 + 0.6 * br) * D, (68 - 0.8 * br) * D, 20 * D, -8 * D, 0, 0, ((0.8 + 1.3 * br) * D, 0)), IDLE_POINT)
+            if sd == 'R': a = carry(chest, arm((4 + 0.5 * sh) * D, (14 + 0.6 * br) * D, (44 - 0.8 * br) * D, 16 * D, -8 * D, 0, 0, ((0.8 + 1.3 * br) * D, 0)), IDLE_POINT)
             for k, R in a.items(): loc[k[:-1] + sd] = R if sd == 'L' else mirror(R)
         Rw, P = fk([loc[k] for k in NAMES], pel); worst = 0
         for sd, s, z, o in (('L', 1, 0.045, 10), ('R', -1, -0.045, 14)):
@@ -257,7 +257,7 @@ def action(name, info):
             a = arm(-am, ou, el, 24 * D, -10 * D, 4 * D, 40 * D)
             if sd == 'R':                                    # rolling, the blade points to the side: it goes round with him without touching the ground
                 ch = rx(turn + curl); w = np.clip(np.sin(np.pi * np.clip(i / (NF - 1), 0, 1)) * 2.2, 0, 1) if name == 'roll' else 0; a = arm(-am, ou + 14 * D * w, el, (24 - 34 * w) * D, -10 * D, 0, 0)
-                out, low = np.array([-1.0, 0.0, 0.0]), ch @ np.array([-0.1, 0.70, 0.70]); a = carry(ch, a, out * w + low * (1 - w) if name == 'roll' else (-0.15, 0.70, 0.70), 150 * D * w + 45 * D * (1 - w))
+                out, low = np.array([-1.0, 0.0, 0.0]), ch @ np.array([-0.1, 0.25, 0.96]); a = carry(ch, a, out * w + low * (1 - w) if name == 'roll' else (-0.12, 0.25, 0.96), 150 * D * w + 45 * D * (1 - w))
             for n, R in a.items(): loc[n[:-1] + sd] = R if sd == 'L' else mirror(R)
         Rw, P = fk([loc[n] for n in NAMES], np.zeros(3)); low = min((P[B[b]] + Rw[B[b]] @ np.array(o))[1] - r for b, o, r in BODY)
         mid = np.mean([P[B[b]][2] for b in ('pelvis', 'spine2', 'head', 'shinL', 'shinR', 'footL', 'footR')])      # stays over the player's place
@@ -282,7 +282,7 @@ TUNE = tune()
 def root(v, t): x = np.clip((t - v['m0']) / (v['m1'] - v['m0']), 0, 1); return v['step'] * x * x * (3 - 2 * x)
 IL, IR = (0.112, 0.025, 10), (-0.112, -0.065, 14)               # the feet of the idle clip
 R1, R2 = root(TUNE[0], TUNE[0]['next']), root(TUNE[1], TUNE[1]['next'])
-REST = ((-0.265, 1.054, 0.289), IDLE_POINT)
+REST = ((-0.259, 0.911, 0.210), IDLE_POINT)
 SWINGS = {
     'quick1': dict(n=36, feet=dict(L=(IL, [(0.68, 0.92, 0.112, 0.56, 10)]), R=(IR, [(0.12, 0.40, -0.105, 0.62, 8)])),
         sword=[(0.00, *REST), (0.10, (-0.40, 1.15, 0.02), (-0.45, 0.45, 0.50)), (0.20, (-0.43, 1.50, -0.05), (-0.40, 0.85, -0.25)), (0.31, (-0.46, 1.52, -0.02), (-0.50, 0.55, -0.66)),
